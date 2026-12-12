@@ -52,6 +52,19 @@ export type AccentColor = (typeof ACCENT_COLORS)[number];
 export const COLLAPSIBLE_SECTIONS = ['collections', 'smart'] as const;
 export type CollapsibleSection = (typeof COLLAPSIBLE_SECTIONS)[number];
 
+/** Stages of one project board. The folder path is the key in `boards`. */
+export interface BoardConfig {
+	/** Ordered stage names, for example Backlog → To do → In progress → Review → Done. */
+	columns: string[];
+	/** When true, an MCP client may read and change this project. Off by default. */
+	shareWithAi: boolean;
+	/**
+	 * Tags a task needs before an AI may see or change it. Empty means every
+	 * task in a shared project is available to AI.
+	 */
+	aiLabels: string[];
+}
+
 export interface NoteShelfSettings {
 	// Appearance
 	cardLayout: CardLayout;
@@ -81,13 +94,29 @@ export interface NoteShelfSettings {
 	searchContent: boolean;
 	searchScope: SearchScope;
 
+	// Boards
+	/** Frontmatter property that holds a task's stage. */
+	statusProperty: string;
+	/** Stages given to a new board. */
+	defaultColumns: string[];
+
+	// AI assistant over MCP (desktop only, off by default)
+	mcpEnabled: boolean;
+	mcpPort: number;
+	/** Per-vault bearer token required by the local MCP server. */
+	mcpToken: string;
+	/** Ask in Obsidian before applying each change an AI requests. */
+	mcpRequireApproval: boolean;
+
 	// Plugin-managed navigation data (never written into notes)
 	pinnedPaths: string[];
 	collectionColors: Record<string, AccentColor>;
 	lastSelection: NavigationSelection;
 	lastBrowsePath: string;
 	collapsedSections: CollapsibleSection[];
+	/** Board settings per project folder. */
+	boards: Record<string, BoardConfig>;
 }
 
 /** Keys that hold user navigation data rather than preferences. */
-export const USER_DATA_KEYS = ['pinnedPaths', 'collectionColors'] as const;
+export const USER_DATA_KEYS = ['pinnedPaths', 'collectionColors', 'boards', 'mcpToken'] as const;

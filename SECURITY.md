@@ -7,14 +7,34 @@ to the newest release before reporting a problem.
 
 ## What NoteShelf does and does not do
 
-- NoteShelf makes no network requests and contains no telemetry or analytics.
-- It reads notes through Obsidian's own APIs and never changes a note's
-  contents. Renaming, moving and deleting only happen when you ask for them,
-  through Obsidian's file manager.
-- It stores its settings, pinned notes and collection colors in
-  `.obsidian/plugins/noteshelf/data.json` inside your vault.
+- NoteShelf makes no outgoing network requests and contains no telemetry or
+  analytics.
+- It reads notes through Obsidian's own APIs. Renaming, moving and deleting only
+  happen when you ask for them, through Obsidian's file manager. Moving a card
+  on a project board changes only that note's status property.
+- It stores its settings, pinned notes, collection colors, boards and the MCP
+  access token in `.obsidian/plugins/noteshelf/data.json` inside your vault.
 - It does not run code from your notes and builds its interface without
   inserting HTML from note content.
+
+### Optional AI access over MCP
+
+This feature is off by default and exists only in the desktop app. When turned
+on, NoteShelf runs an HTTP server inside Obsidian:
+
+- It binds to `127.0.0.1` only and answers only on `/mcp`.
+- Every request must send the per-vault bearer token. Tokens are 256-bit random
+  values, compared in constant time, and can be regenerated at any time.
+- Requests with an `Origin` header (web pages) or a `Host` other than
+  `127.0.0.1:<port>` or `localhost:<port>` are rejected, to prevent cross-site
+  requests and DNS rebinding.
+- Request bodies are limited to 1 MB.
+- Clients can only reach board folders the user explicitly shared, and only
+  the notes directly inside them. There is no tool that deletes, renames or
+  moves notes. Every change is logged in the AI context panel and can be undone;
+  an optional setting asks for approval before each change.
+
+Reports about this server are especially welcome.
 
 ## Reporting a vulnerability
 

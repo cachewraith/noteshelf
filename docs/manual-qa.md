@@ -68,7 +68,39 @@ Use a vault with several thousand notes.
 - [ ] The first content search finishes within a few seconds; later searches feel instant.
 - [ ] Obsidian stays responsive while many files are created or moved at once.
 
+## Boards
+
+- [ ] **Open as board** (collection menu, File Explorer folder menu, command) opens one tab per project in the main area.
+- [ ] Notes appear in the column of their `status`; notes without one, or with an unknown one, appear in the first column with the value shown.
+- [ ] Dragging a card to another column changes only `status`; other properties and the text are unchanged (check in source mode).
+- [ ] Alt+Left/Right moves the focused card and keeps focus on it; arrow keys move between cards.
+- [ ] Clicking a card opens the note in a new tab and the board stays open.
+- [ ] The **+** in a column header creates a note with that column's status.
+- [ ] **Edit stages** changes the columns; tasks in a removed stage show in the first column and their notes are untouched.
+- [ ] Creating, editing the status of, renaming, moving out and deleting notes in the folder (also from the File Explorer) update the board without a refresh.
+- [ ] Renaming the project folder keeps the board and its tab; deleting it shows “Board not found”.
+- [ ] Restarting Obsidian reopens the board tab on the same project.
+- [ ] The label bar lists the project's tags with counts; clicking labels (in the bar or on a card) filters the board, **All** clears it, and the filter survives a restart.
+- [ ] **Edit labels…** and **L** change only the `tags` property; ticking a label in the card menu adds or removes it; removing an inline `#tag` explains it must be edited in the text.
+- [ ] A task created while filtered gets the filter's labels.
+
+## AI access over MCP (desktop)
+
+- [ ] With the setting off, nothing listens on the port (`curl http://127.0.0.1:27185/mcp` fails to connect).
+- [ ] Turning it on shows “Listening on http://127.0.0.1:27185/mcp” in settings and in the AI context panel.
+- [ ] A request without the token gets 401; one with an `Origin` header gets 403.
+- [ ] Claude Code connects with the copied command; `list_projects` shows only shared projects.
+- [ ] Asking the client to move a task to the next stage moves the card on an open board and adds an entry to the panel log.
+- [ ] **Undo** in the panel restores the previous status; a task moved again in between is not undone.
+- [ ] With **Ask before applying AI changes** on, a confirmation appears; Cancel leaves the note unchanged and the client gets an error.
+- [ ] With **AI may work on tasks tagged** set to `#ai`, the client sees only `#ai` tasks (also `#ai/x`); moving an untagged task fails; tagged cards show the bot icon; clearing the field makes every task available again.
+- [ ] Choosing a port that is in use shows the error in settings and the panel.
+- [ ] Turning the setting off, disabling the plugin, or quitting Obsidian frees the port.
+
 ## Mobile (if available)
+
+- [ ] Boards open and cards can be moved from the card menu.
+- [ ] Settings show “Desktop only” for AI access, and the AI panel shows “Not available”.
 
 - [ ] NoteShelf opens from the ribbon in the left drawer.
 - [ ] Opening a note closes the drawer on phones.

@@ -21,3 +21,9 @@ First public release.
 - Card and list layouts, a compact mode, light and dark styles that follow the active theme, and support for reduced motion.
 - Commands: Open, Create note in selected collection, Create collection, Search notes, Refresh navigation, Toggle compact layout, Show collection of current note.
 - Settings for appearance, navigation, behavior, search and maintenance.
+- Project boards: open any collection as a Kanban board in the main area. Tasks are the notes in the folder, placed in columns by their `status` frontmatter property. Cards can be dragged or moved with Alt+Arrow keys, which changes only the status property. Each board has its own stages, and boards update live as notes change. (#1)
+- Optional AI access over MCP (desktop only, off by default): a local Model Context Protocol server on 127.0.0.1 with a per-vault token, so clients such as Claude Code can list shared projects, read boards and tasks, move tasks to a stage or the next stage, create tasks and add notes. Only projects you share are visible, and notes cannot be deleted. (#1)
+- AI context panel in the right sidebar: the active project, what is shared, the connection status, and a log of every AI change with undo. An optional setting asks before each AI change. (#1)
+- Labels on boards: cards show their tags, a filter bar shows tasks with chosen labels (nested tags included), and labels can be added or removed from the card menu or with **L**. Labels are stored in the `tags` property. New tasks get the labels the board is filtered by. (#1)
+- AI labels per board: choose which tasks an AI may work on by tag (for example `#ai`). Tasks without one of the labels are hidden from AI clients and cannot be changed by them; tasks the AI creates get the first label. (#1)
+- Commands: Open board for selected collection, Open AI context panel.

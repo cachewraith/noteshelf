@@ -100,6 +100,34 @@ export class VaultService {
 		return this.app.vault.create(this.availablePath(prefix, UNTITLED_NOTE_NAME, 'md'), '');
 	}
 
+	/** Creates a Markdown note with the given name and content. The name must be free. */
+	async createNamedNote(folderPath: string, rawName: string, content: string): Promise<TFile> {
+		const folder = this.getFolder(folderPath);
+		if (!folder) throw new UserFacingError('The collection no longer exists.');
+		const name = this.requireValidName(rawName);
+		const path = joinPath(folder.isRoot() ? '' : folder.path, `${name}.md`);
+		if (this.app.vault.getAbstractFileByPath(path)) {
+			throw new UserFacingError(`“${name}” already exists here.`);
+		}
+		return this.app.vault.create(path, content);
+	}
+
+	/**
+	 * Changes frontmatter through Obsidian, which rewrites only the YAML block and
+	 * keeps the rest of the note as it is.
+	 */
+	processFrontMatter(
+		file: TFile,
+		update: (frontmatter: Record<string, unknown>) => void,
+	): Promise<void> {
+		return this.app.fileManager.processFrontMatter(file, update);
+	}
+
+	/** Atomically rewrites a note's contents. */
+	process(file: TFile, update: (content: string) => string): Promise<string> {
+		return this.app.vault.process(file, update);
+	}
+
 	async createFolder(parentFolderPath: string, rawName: string): Promise<TFolder> {
 		const parent = this.getFolder(parentFolderPath);
 		if (!parent) throw new UserFacingError('The parent collection no longer exists.');

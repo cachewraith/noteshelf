@@ -11,6 +11,8 @@
 /* ------------------------------------------------------------------ */
 
 .noteshelf-view,
+.noteshelf-board-view,
+.noteshelf-ai-panel,
 .noteshelf-modal {
 	--ns-space-1: 4px;
 	--ns-space-2: 8px;
@@ -53,6 +55,8 @@
 
 /* Dark mode: deep neutrals, cards slightly lifted from the sidebar, brighter accent. */
 .theme-dark .noteshelf-view,
+.theme-dark .noteshelf-board-view,
+.theme-dark .noteshelf-ai-panel,
 .theme-dark .noteshelf-modal {
 	--ns-accent: #ffd426;
 	--ns-accent-soft: rgba(255, 212, 38, 0.14);
@@ -77,6 +81,8 @@
 /* Motion is turned off by the OS preference or the plugin setting. */
 @media (prefers-reduced-motion: reduce) {
 	.noteshelf-view,
+	.noteshelf-board-view,
+	.noteshelf-ai-panel,
 	.noteshelf-modal {
 		--ns-duration: 0ms;
 		--ns-duration-slow: 0ms;
@@ -1106,4 +1112,510 @@ body.is-mobile .noteshelf-card-drill.clickable-icon {
 	width: 14px;
 	height: 14px;
 	stroke-width: 3;
+}
+
+/* ------------------------------------------------------------------ */
+/* Project board (main area)                                           */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-board-view.view-content {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	overflow: hidden;
+	color: var(--ns-text);
+}
+
+.noteshelf-board-header {
+	display: flex;
+	align-items: center;
+	gap: var(--ns-space-3);
+	padding: var(--ns-space-4) var(--ns-space-4) var(--ns-space-3);
+}
+
+.noteshelf-board-titles {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.noteshelf-board-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--font-ui-large, 20px);
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+
+.noteshelf-board-subtitle {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-board-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: 0 0 auto;
+}
+
+.noteshelf-board-columns {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: stretch;
+	gap: var(--ns-space-3);
+	min-height: 0;
+	padding: 0 var(--ns-space-4) var(--ns-space-4);
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior: contain;
+}
+
+.noteshelf-board-column {
+	display: flex;
+	flex: 0 0 272px;
+	flex-direction: column;
+	min-height: 0;
+	border-radius: var(--ns-radius-card);
+	background-color: var(--ns-bg);
+	box-shadow: inset 0 0 0 1px transparent;
+	transition:
+		box-shadow var(--ns-duration) var(--ns-ease),
+		background-color var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-board-column.is-drop-target {
+	background-color: var(--ns-accent-soft);
+	box-shadow: inset 0 0 0 2px var(--ns-accent-strong);
+}
+
+.noteshelf-board-column-header {
+	display: flex;
+	align-items: center;
+	gap: var(--ns-space-2);
+	padding: var(--ns-space-2) var(--ns-space-2) var(--ns-space-1) var(--ns-space-3);
+}
+
+.noteshelf-board-column-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--ns-font-body);
+	font-weight: 600;
+}
+
+.noteshelf-board-column-count {
+	min-width: 20px;
+	padding: 0 6px;
+	border-radius: var(--ns-radius-pill);
+	background-color: var(--ns-field-bg);
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-caption);
+	font-variant-numeric: tabular-nums;
+	line-height: 18px;
+	text-align: center;
+}
+
+.noteshelf-board-cards {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: var(--ns-space-2);
+	min-height: 48px;
+	padding: var(--ns-space-1) var(--ns-space-2) var(--ns-space-3);
+	overflow-y: auto;
+}
+
+.noteshelf-board-empty {
+	padding: var(--ns-space-3) var(--ns-space-2);
+	border: 1px dashed var(--ns-separator);
+	border-radius: var(--ns-radius-row);
+	color: var(--ns-text-faint);
+	font-size: var(--ns-font-meta);
+	text-align: center;
+}
+
+.noteshelf-board-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ns-space-1);
+	padding: 10px var(--ns-space-3);
+	border-radius: var(--ns-radius-row);
+	background-color: var(--ns-card-bg);
+	box-shadow: var(--ns-card-shadow);
+	cursor: grab;
+	outline: none;
+	transition:
+		box-shadow var(--ns-duration) var(--ns-ease),
+		transform var(--ns-duration) var(--ns-ease),
+		opacity var(--ns-duration) var(--ns-ease);
+	animation-name: var(--ns-enter-animation);
+	animation-duration: var(--ns-duration-slow);
+	animation-timing-function: var(--ns-ease);
+	animation-fill-mode: both;
+}
+
+.noteshelf-board-card:hover {
+	box-shadow: var(--ns-card-shadow-hover);
+}
+
+.noteshelf-board-card:focus-visible {
+	box-shadow: var(--ns-card-shadow), var(--ns-focus-ring);
+}
+
+.noteshelf-board-card.is-dragging {
+	opacity: 0.45;
+	cursor: grabbing;
+}
+
+.noteshelf-board-card-title {
+	overflow-wrap: anywhere;
+	font-size: var(--ns-font-body);
+	font-weight: 600;
+	line-height: 1.35;
+}
+
+.noteshelf-board-card-preview {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	line-height: 1.4;
+}
+
+.noteshelf-board-card-preview:empty {
+	display: none;
+}
+
+.noteshelf-board-card-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ns-space-1) 6px;
+	color: var(--ns-text-faint);
+	font-size: var(--ns-font-caption);
+}
+
+.noteshelf-board-card-tag {
+	padding: 0 6px;
+	border-radius: var(--ns-radius-pill);
+	background-color: var(--ns-accent-soft);
+	color: var(--ns-text-muted);
+	line-height: 18px;
+}
+
+.noteshelf-board-card-unknown {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	color: var(--text-warning, var(--ns-text-muted));
+}
+
+.noteshelf-board-card-unknown-icon {
+	display: flex;
+	order: -1;
+}
+
+.noteshelf-board-card-unknown-icon .svg-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.noteshelf-board-card-date {
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+}
+
+.noteshelf-board-view .noteshelf-empty {
+	margin: auto;
+}
+
+.is-mobile .noteshelf-board-column {
+	flex-basis: min(85vw, 300px);
+}
+
+/* ------------------------------------------------------------------ */
+/* AI context panel (right sidebar)                                    */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-ai-panel.view-content {
+	padding: 0 var(--ns-space-3) var(--ns-space-4);
+	color: var(--ns-text);
+	font-size: var(--ns-font-body);
+}
+
+.noteshelf-ai-header {
+	padding: var(--ns-space-3) var(--ns-space-1) var(--ns-space-2);
+}
+
+.noteshelf-ai-title {
+	font-size: var(--ns-font-title);
+	font-weight: 700;
+}
+
+.noteshelf-ai-section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: var(--ns-space-3) var(--ns-space-1);
+	border-top: 1px solid var(--ns-separator);
+}
+
+.noteshelf-ai-section-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-caption);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.noteshelf-ai-muted {
+	overflow-wrap: anywhere;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	line-height: 1.45;
+}
+
+.noteshelf-ai-project {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+}
+
+.noteshelf-ai-project-icon {
+	display: flex;
+	color: var(--ns-accent);
+}
+
+.noteshelf-ai-project-icon .svg-icon {
+	width: 16px;
+	height: 16px;
+}
+
+.noteshelf-ai-share {
+	display: flex;
+	align-items: center;
+	gap: var(--ns-space-2);
+	cursor: pointer;
+}
+
+.noteshelf-ai-shared {
+	margin: 0;
+	padding-left: 18px;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	line-height: 1.5;
+}
+
+.noteshelf-ai-status {
+	display: flex;
+	align-items: center;
+	gap: var(--ns-space-2);
+	font-weight: 600;
+}
+
+.noteshelf-ai-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background-color: var(--ns-text-faint);
+}
+
+.noteshelf-ai-dot.is-listening {
+	background-color: var(--color-green, #2ea44f);
+}
+
+.noteshelf-ai-dot.is-starting {
+	background-color: var(--color-yellow, #d9a400);
+}
+
+.noteshelf-ai-dot.is-error {
+	background-color: var(--color-red, #d73a49);
+}
+
+.noteshelf-ai-endpoint {
+	font-family: var(--font-monospace);
+}
+
+.noteshelf-ai-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--ns-space-2);
+	margin-top: var(--ns-space-1);
+}
+
+.noteshelf-ai-log {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ns-space-2);
+}
+
+.noteshelf-ai-entry {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--ns-space-2) 10px;
+	border-radius: var(--ns-radius-row);
+	background-color: var(--ns-bg);
+}
+
+.noteshelf-ai-entry-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--ns-text-faint);
+	font-size: var(--ns-font-caption);
+}
+
+.noteshelf-ai-entry-state {
+	padding: 0 6px;
+	border-radius: var(--ns-radius-pill);
+	background-color: var(--ns-field-bg);
+	line-height: 16px;
+}
+
+.noteshelf-ai-entry.is-applied .noteshelf-ai-entry-state {
+	background-color: var(--ns-accent-soft);
+	color: var(--ns-text);
+}
+
+.noteshelf-ai-entry.is-failed .noteshelf-ai-entry-state,
+.noteshelf-ai-entry.is-declined .noteshelf-ai-entry-state {
+	color: var(--text-error, var(--ns-text-muted));
+}
+
+.noteshelf-ai-entry-project {
+	margin-left: auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-ai-entry-summary {
+	overflow-wrap: anywhere;
+	line-height: 1.4;
+}
+
+.noteshelf-ai-entry.is-undone .noteshelf-ai-entry-summary {
+	color: var(--ns-text-muted);
+	text-decoration: line-through;
+}
+
+.noteshelf-ai-entry-detail {
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-ai-undo {
+	align-self: flex-start;
+	margin-top: var(--ns-space-1);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-board-card-ai {
+	display: flex;
+	color: var(--ns-accent);
+}
+
+.noteshelf-board-card-ai .svg-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.noteshelf-ai-labels {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ns-space-1);
+	margin-top: var(--ns-space-1);
+}
+
+.noteshelf-ai-labels-name {
+	font-size: var(--ns-font-meta);
+	font-weight: 600;
+}
+
+.noteshelf-ai-labels input {
+	width: 100%;
+}
+
+.noteshelf-ai-muted.is-error {
+	color: var(--text-error, var(--ns-text-muted));
+}
+
+/* Label filter ------------------------------------------------------ */
+
+.noteshelf-board-filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	padding: 0 var(--ns-space-4) var(--ns-space-3);
+}
+
+.noteshelf-board-filters-icon {
+	display: flex;
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-board-filters-icon .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.noteshelf-board-view .noteshelf-board-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 10px;
+	border: none;
+	border-radius: var(--ns-radius-pill);
+	background-color: var(--ns-field-bg);
+	box-shadow: none;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	cursor: pointer;
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		color var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-board-view .noteshelf-board-chip:hover {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-board-view .noteshelf-board-chip.is-active {
+	background-color: var(--ns-accent-soft);
+	color: var(--ns-text);
+	box-shadow: inset 0 0 0 1px var(--ns-accent-strong);
+}
+
+.noteshelf-board-view .noteshelf-board-chip:focus-visible {
+	box-shadow: var(--ns-focus-ring);
+}
+
+.noteshelf-board-chip-count {
+	color: var(--ns-text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.noteshelf-board-card-tag {
+	cursor: pointer;
+}
+
+.noteshelf-board-card-tag:hover {
+	color: var(--ns-text);
+	background-color: var(--ns-accent-strong);
 }

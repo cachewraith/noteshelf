@@ -135,6 +135,7 @@ describe('collections', () => {
 		contextMenu(card(view, 'Work'));
 		expect(Menu.last?.titles()).toEqual([
 			'Open collection',
+			'Open as board',
 			'New note in collection',
 			'New subfolder',
 			'Rename…',

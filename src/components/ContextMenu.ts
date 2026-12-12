@@ -39,6 +39,12 @@ export function showCollectionMenu(
 	);
 	menu.addItem((item) =>
 		item
+			.setTitle('Open as board')
+			.setIcon('kanban')
+			.onClick(() => void actions.openBoard(path)),
+	);
+	menu.addItem((item) =>
+		item
 			.setTitle('New note in collection')
 			.setIcon('square-pen')
 			.onClick(() => void actions.createNote(path)),

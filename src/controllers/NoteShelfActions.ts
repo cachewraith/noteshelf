@@ -76,6 +76,10 @@ export class NoteShelfActions {
 		this.ctx.state.selectCollection(path, collection.childCount > 0);
 	}
 
+	async openBoard(path: string): Promise<void> {
+		await this.run('open the board', () => this.ctx.openBoard(path));
+	}
+
 	async renameCollection(path: string): Promise<void> {
 		const folder = this.requireFolder(path);
 		if (!folder) return;

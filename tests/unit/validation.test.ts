@@ -103,3 +103,61 @@ describe('validateItemName', () => {
 		expect(validateItemName(name).ok).toBe(false);
 	});
 });
+
+describe('board and MCP settings', () => {
+	it('keeps AI access off with safe defaults', () => {
+		const settings = validateSettings({});
+		expect(settings).toMatchObject({
+			mcpEnabled: false,
+			mcpPort: 27185,
+			mcpToken: '',
+			mcpRequireApproval: false,
+			statusProperty: 'status',
+			boards: {},
+		});
+	});
+
+	it('validates boards, ports, tokens and the status property', () => {
+		const result = validateSettings({
+			boards: {
+				'/Projects/Web/': {
+					columns: ['A', ' B '],
+					shareWithAi: true,
+					aiLabels: ['#ai', 'AI', 'ready/now', 3],
+				},
+				Bad: { columns: ['A'], aiLabels: ['no good!'] },
+				Broken: { columns: [], shareWithAi: 'yes' },
+				'': { columns: ['A'] },
+				Other: 'nope',
+			},
+			mcpPort: 80,
+			mcpToken: 'short',
+			statusProperty: 'bad:name',
+			defaultColumns: ['X', 'x'],
+		});
+		expect(result.boards).toEqual({
+			'Projects/Web': {
+				columns: ['A', 'B'],
+				shareWithAi: true,
+				aiLabels: ['ai', 'ready/now'],
+			},
+			Bad: { columns: ['A'], shareWithAi: false, aiLabels: [] },
+			Broken: {
+				columns: ['Backlog', 'To do', 'In progress', 'Review', 'Done'],
+				shareWithAi: false,
+				aiLabels: [],
+			},
+		});
+		expect(result.mcpPort).toBe(1024);
+		expect(result.mcpToken).toBe('');
+		expect(result.statusProperty).toBe('status');
+		expect(result.defaultColumns).toEqual([
+			'Backlog',
+			'To do',
+			'In progress',
+			'Review',
+			'Done',
+		]);
+		expect(validateSettings({ mcpToken: 'f'.repeat(64) }).mcpToken).toBe('f'.repeat(64));
+	});
+});

@@ -92,12 +92,68 @@ export function normalizePath(path: string): string {
 	return cleaned === '' ? '/' : cleaned;
 }
 
+// ---------------------------------------------------------------- Frontmatter
+
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n?---(?:\r?\n|$)/;
+
+function parseScalar(raw: string): unknown {
+	const value = raw.trim();
+	if (value === '') return null;
+	if (/^".*"$/.test(value)) return JSON.parse(value);
+	if (/^'.*'$/.test(value)) return value.slice(1, -1).replace(/''/g, "'");
+	if (/^\[.*\]$/.test(value))
+		return value
+			.slice(1, -1)
+			.split(',')
+			.map((item) => parseScalar(item))
+			.filter((item) => item !== null);
+	if (value === 'true' || value === 'false') return value === 'true';
+	if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+	return value;
+}
+
+/** Test helper: a tiny YAML subset (flat `key: value` lines and inline lists). */
+export function parseFrontmatter(content: string): Record<string, unknown> | null {
+	const match = FRONTMATTER.exec(content);
+	if (!match) return null;
+	const result: Record<string, unknown> = {};
+	for (const line of (match[1] ?? '').split(/\r?\n/)) {
+		const index = line.indexOf(':');
+		if (index <= 0) continue;
+		result[line.slice(0, index).trim()] = parseScalar(line.slice(index + 1));
+	}
+	return result;
+}
+
+function serializeScalar(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(serializeScalar).join(', ')}]`;
+	if (typeof value === 'string')
+		return /^[\w][\w .-]*$/.test(value) && value.trim() === value
+			? value
+			: JSON.stringify(value);
+	if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+	return value === null || value === undefined ? '' : JSON.stringify(value);
+}
+
+export function replaceFrontmatter(content: string, data: Record<string, unknown>): string {
+	const body = content.replace(FRONTMATTER, '');
+	const keys = Object.keys(data);
+	if (keys.length === 0) return body;
+	const yaml = keys.map((key) => `${key}: ${serializeScalar(data[key])}`).join('\n');
+	return `---\n${yaml}\n---\n${body}`;
+}
+
 export class Vault extends Events {
 	private readonly root = new TFolder();
 	private readonly items = new Map<string, TAbstractFile>();
 	private readonly contents = new Map<string, string>();
 	private clock = 1_700_000_000_000;
 	readCount = 0;
+	/** Called by the mock App to keep the metadata cache in step with writes. */
+	hooks: {
+		written?: (file: TAbstractFile) => void;
+		renamed?: (file: TAbstractFile, oldPath: string) => void;
+	} = {};
 
 	constructor() {
 		super();
@@ -200,6 +256,7 @@ export class Vault extends Events {
 			throw new Error('Folder does not exist.');
 		const file = this.addFile(path, data);
 		this.trigger('create', file);
+		this.hooks.written?.(file);
 		return file;
 	}
 
@@ -222,9 +279,24 @@ export class Vault extends Events {
 	}
 
 	async modify(file: TFile, data: string): Promise<void> {
+		if (!this.items.has(file.path)) throw new Error('File does not exist.');
 		this.contents.set(file.path, data);
 		file.stat = { ...file.stat, mtime: this.tick(), size: data.length };
 		this.trigger('modify', file);
+		this.hooks.written?.(file);
+	}
+
+	async process(file: TFile, fn: (data: string) => string): Promise<string> {
+		const current = this.contents.get(file.path);
+		if (current === undefined) throw new Error('File does not exist.');
+		const next = fn(current);
+		await this.modify(file, next);
+		return next;
+	}
+
+	/** Test helper: current contents without counting a read. */
+	peek(path: string): string | undefined {
+		return this.contents.get(path);
 	}
 
 	/** Moves an item and its descendants, firing rename for each like Obsidian does. */
@@ -255,7 +327,10 @@ export class Vault extends Events {
 		item.parent = newParent;
 		newParent.children.push(item);
 		void oldPath;
-		for (const [current, previousPath] of moved) this.trigger('rename', current, previousPath);
+		for (const [current, previousPath] of moved) {
+			this.hooks.renamed?.(current, previousPath);
+			this.trigger('rename', current, previousPath);
+		}
 	}
 
 	/** Removes an item and its descendants, firing delete for each (deepest first). */
@@ -298,6 +373,10 @@ export class MetadataCache extends Events {
 		return this.caches.get(file.path) ?? null;
 	}
 
+	getFileCacheByPath(path: string): CachedMetadata | null {
+		return this.caches.get(path) ?? null;
+	}
+
 	/** Test helper: stores metadata and fires "changed" like Obsidian after parsing. */
 	setCache(file: TFile, cache: CachedMetadata, content = ''): void {
 		this.caches.set(file.path, cache);
@@ -306,6 +385,25 @@ export class MetadataCache extends Events {
 
 	setCacheSilently(path: string, cache: CachedMetadata): void {
 		this.caches.set(path, cache);
+	}
+
+	/**
+	 * Test helper: re-parses frontmatter like Obsidian does after a file changes,
+	 * keeping other cached fields such as tags.
+	 */
+	updateFrontmatter(file: TFile, content: string, silent = false): void {
+		const frontmatter = parseFrontmatter(content);
+		const previous = this.caches.get(file.path);
+		if (!frontmatter && !previous?.frontmatter) return;
+		const next: CachedMetadata = { ...previous };
+		if (frontmatter) next.frontmatter = frontmatter;
+		else delete next.frontmatter;
+		if (silent) this.caches.set(file.path, next);
+		else this.setCache(file, next, content);
+	}
+
+	forget(path: string): void {
+		this.caches.delete(path);
 	}
 }
 
@@ -402,6 +500,14 @@ export abstract class View extends Component {
 	}
 	async onOpen(): Promise<void> {}
 	async onClose(): Promise<void> {}
+	getState(): Record<string, unknown> {
+		return {};
+	}
+	async setState(_state: unknown, _result: ViewStateResult): Promise<void> {}
+}
+
+export interface ViewStateResult {
+	history: boolean;
 }
 
 export abstract class ItemView extends View {
@@ -433,7 +539,7 @@ export class WorkspaceLeaf {
 		this.view = new EmptyView(this);
 	}
 
-	async setViewState(state: { type: string; active?: boolean }): Promise<void> {
+	async setViewState(state: { type: string; active?: boolean; state?: unknown }): Promise<void> {
 		const factory = this.app.viewRegistry.get(state.type);
 		if (!factory) throw new Error(`Unknown view type ${state.type}`);
 		await this.view.onClose();
@@ -442,6 +548,8 @@ export class WorkspaceLeaf {
 		document.body.appendChild(this.view.containerEl);
 		this.view.load();
 		await this.view.onOpen();
+		if (state.state !== undefined) await this.view.setState(state.state, { history: false });
+		if (state.active) this.app.workspace.setActiveLeaf(this);
 	}
 
 	async openFile(file: TFile): Promise<void> {
@@ -496,6 +604,41 @@ export class Workspace extends Events {
 		return leaf;
 	}
 
+	getRightLeaf(_split: boolean): WorkspaceLeaf {
+		const leaf = new WorkspaceLeaf(this.app, 'right');
+		this.leaves.push(leaf);
+		return leaf;
+	}
+
+	async ensureSideLeaf(
+		type: string,
+		side: 'left' | 'right',
+		options: { active?: boolean; reveal?: boolean; state?: unknown } = {},
+	): Promise<WorkspaceLeaf> {
+		const existing = this.getLeavesOfType(type)[0];
+		if (existing) {
+			if (options.reveal !== false) await this.revealLeaf(existing);
+			return existing;
+		}
+		const leaf = side === 'left' ? this.getLeftLeaf(false) : this.getRightLeaf(false);
+		await leaf.setViewState({ type, active: options.active, state: options.state });
+		if (options.reveal !== false) await this.revealLeaf(leaf);
+		return leaf;
+	}
+
+	activeLeaf: WorkspaceLeaf | null = null;
+	saveLayoutRequests = 0;
+
+	setActiveLeaf(leaf: WorkspaceLeaf): void {
+		this.activeLeaf = leaf;
+		this.trigger('active-leaf-change', leaf);
+	}
+
+	requestSaveLayout = (): Promise<void> => {
+		this.saveLayoutRequests += 1;
+		return Promise.resolve();
+	};
+
 	getLeaf(newLeaf?: PaneType | boolean): WorkspaceLeaf {
 		if (!newLeaf) return this.mainLeaf;
 		const leaf = new WorkspaceLeaf(this.app, 'main');
@@ -530,6 +673,18 @@ export class FileManager {
 		await this.vault.rename(file, newPath);
 	}
 
+	/** Rewrites only the YAML block, like Obsidian. Throwing in `fn` leaves the file unchanged. */
+	async processFrontMatter(
+		file: TFile,
+		fn: (frontmatter: Record<string, unknown>) => void,
+	): Promise<void> {
+		await this.vault.process(file, (content) => {
+			const data = parseFrontmatter(content) ?? {};
+			fn(data);
+			return replaceFrontmatter(content, data);
+		});
+	}
+
 	async trashFile(file: TAbstractFile): Promise<boolean> {
 		await this.vault.delete(file);
 		return true;
@@ -554,6 +709,21 @@ export class App {
 
 	constructor() {
 		this.workspace = new Workspace(this);
+		// Obsidian re-parses a note after it changes and then fires "changed".
+		const reparse = (file: TAbstractFile): void => {
+			if (!(file instanceof TFile) || file.extension !== 'md') return;
+			this.metadataCache.updateFrontmatter(file, this.vault.peek(file.path) ?? '');
+		};
+		// Wired as hooks rather than events so plugin listener counts stay exact.
+		this.vault.hooks.written = reparse;
+		this.vault.hooks.renamed = (file, oldPath) => {
+			if (!(file instanceof TFile)) return;
+			const cache = this.metadataCache.getFileCacheByPath(oldPath);
+			if (cache) {
+				this.metadataCache.forget(oldPath);
+				this.metadataCache.setCacheSilently(file.path, cache);
+			}
+		};
 	}
 }
 

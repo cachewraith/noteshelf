@@ -102,7 +102,15 @@ describe('settings tab', () => {
 		const harness = await setup();
 		renderTab(harness);
 		const headings = Setting.all.filter((s) => s.isHeading).map((s) => s.nameEl.textContent);
-		expect(headings).toEqual(['Appearance', 'Navigation', 'Behavior', 'Search', 'Maintenance']);
+		expect(headings).toEqual([
+			'Appearance',
+			'Navigation',
+			'Behavior',
+			'Search',
+			'Boards',
+			'AI access over MCP',
+			'Maintenance',
+		]);
 	});
 
 	it('updates the store from controls', async () => {

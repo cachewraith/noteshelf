@@ -1,6 +1,10 @@
 export const VIEW_TYPE_NOTESHELF = 'noteshelf-sidebar';
 export const PLUGIN_DISPLAY_NAME = 'NoteShelf';
 export const NOTESHELF_ICON = 'library';
+export const VIEW_TYPE_KANBAN = 'noteshelf-kanban';
+export const VIEW_TYPE_AI_PANEL = 'noteshelf-ai-context';
+export const BOARD_ICON = 'kanban';
+export const AI_PANEL_ICON = 'bot';
 
 /** Delay before persisting settings after a change. */
 export const SETTINGS_SAVE_DELAY_MS = 600;

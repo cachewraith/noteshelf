@@ -5,12 +5,12 @@ import { $, key, noteRow, openView, settle, setup } from './harness';
 const vault = { 'Work/Plan.md': 'plan', 'Work/Sub/Deep.md': 'deep', 'Top.md': 'top' };
 
 describe('workspace integration', () => {
-	it('adds "Show in NoteShelf" to folder menus in the file explorer', async () => {
+	it('adds "Show in NoteShelf" and "Open as board" to folder menus in the file explorer', async () => {
 		const harness = await setup(vault);
 		const folder = harness.app.vault.getFolderByPath('Work/Sub');
 		const menu = new Menu();
 		harness.app.workspace.trigger('file-menu', menu, folder, 'file-explorer');
-		expect(menu.titles()).toEqual(['Show in NoteShelf']);
+		expect(menu.titles()).toEqual(['Show in NoteShelf', 'Open as board']);
 		menu.click('Show in NoteShelf');
 		await settle(20);
 		expect(harness.plugin.state.value).toMatchObject({

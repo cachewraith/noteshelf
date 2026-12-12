@@ -1,5 +1,7 @@
+import { validateLabels } from '../board/labels';
+import { isValidPropertyName, validateColumns } from '../board/stages';
 import { RECENT_LIMIT_MAX, RECENT_LIMIT_MIN } from '../constants';
-import { createDefaultSettings } from '../settings/defaults';
+import { createDefaultSettings, DEFAULT_BOARD_COLUMNS } from '../settings/defaults';
 import { SMART_SECTION_IDS, type NavigationSelection } from '../types/Navigation';
 import {
 	ACCENT_COLORS,
@@ -12,9 +14,13 @@ import {
 	SEARCH_SCOPES,
 	SORT_ORDERS,
 	type AccentColor,
+	type BoardConfig,
 	type NoteShelfSettings,
 } from '../types/Settings';
 import { normalizeFolderPath } from './path';
+
+export const MCP_PORT_MIN = 1024;
+export const MCP_PORT_MAX = 65535;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -89,6 +95,44 @@ function validateCollapsed(value: unknown): NoteShelfSettings['collapsedSections
 	return [...new Set(valid)];
 }
 
+function validateColumnSetting(value: unknown, fallback: readonly string[]): string[] {
+	if (!Array.isArray(value)) return [...fallback];
+	const result = validateColumns(value);
+	return result.ok ? result.columns : [...fallback];
+}
+
+function validateLabelSetting(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const result = validateLabels(value);
+	return result.ok ? result.labels : [];
+}
+
+function validateBoards(value: unknown): Record<string, BoardConfig> {
+	const result: Record<string, BoardConfig> = {};
+	if (!isRecord(value)) return result;
+	for (const [key, board] of Object.entries(value)) {
+		const path = notePath(key);
+		if (path === null || !isRecord(board)) continue;
+		result[path] = {
+			columns: validateColumnSetting(board.columns, DEFAULT_BOARD_COLUMNS),
+			shareWithAi: bool(board.shareWithAi, false),
+			aiLabels: validateLabelSetting(board.aiLabels),
+		};
+	}
+	return result;
+}
+
+function propertyName(value: unknown, fallback: string): string {
+	return typeof value === 'string' && isValidPropertyName(value) ? value.trim() : fallback;
+}
+
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** A missing or malformed token becomes '', and a new one is generated when MCP starts. */
+function token(value: unknown): string {
+	return typeof value === 'string' && TOKEN_PATTERN.test(value) ? value : '';
+}
+
 /**
  * Turns anything loaded from disk into a complete, valid settings object.
  * Unknown keys are dropped and invalid values fall back to defaults.
@@ -132,6 +176,14 @@ export function validateSettings(raw: unknown): NoteShelfSettings {
 		lastSelection: validateSelection(raw.lastSelection),
 		lastBrowsePath: folderPath(raw.lastBrowsePath, defaults.lastBrowsePath),
 		collapsedSections: validateCollapsed(raw.collapsedSections),
+
+		statusProperty: propertyName(raw.statusProperty, defaults.statusProperty),
+		defaultColumns: validateColumnSetting(raw.defaultColumns, defaults.defaultColumns),
+		mcpEnabled: bool(raw.mcpEnabled, defaults.mcpEnabled),
+		mcpPort: clampInt(raw.mcpPort, MCP_PORT_MIN, MCP_PORT_MAX, defaults.mcpPort),
+		mcpToken: token(raw.mcpToken),
+		mcpRequireApproval: bool(raw.mcpRequireApproval, defaults.mcpRequireApproval),
+		boards: validateBoards(raw.boards),
 	};
 }
 

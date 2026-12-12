@@ -11,6 +11,8 @@ describe('plugin initialization', () => {
 			'create-collection',
 			'create-note',
 			'open',
+			'open-ai-panel',
+			'open-board',
 			'refresh',
 			'reveal-active-note',
 			'search',

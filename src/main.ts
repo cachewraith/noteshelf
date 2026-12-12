@@ -1,12 +1,32 @@
-import { Notice, Plugin, TFile, TFolder, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
-import { NOTESHELF_ICON, VAULT_REFRESH_DELAY_MS, VIEW_TYPE_NOTESHELF } from './constants';
+import {
+	Notice,
+	Platform,
+	Plugin,
+	TFile,
+	TFolder,
+	type TAbstractFile,
+	type WorkspaceLeaf,
+} from 'obsidian';
+import { ActivityLog } from './ai/ActivityLog';
+import { AiTaskService } from './ai/AiTaskService';
+import {
+	BOARD_ICON,
+	NOTESHELF_ICON,
+	VAULT_REFRESH_DELAY_MS,
+	VIEW_TYPE_AI_PANEL,
+	VIEW_TYPE_KANBAN,
+	VIEW_TYPE_NOTESHELF,
+} from './constants';
 import type { NoteShelfContext } from './context';
 import { NoteShelfActions } from './controllers/NoteShelfActions';
+import { McpController } from './mcp/McpController';
+import { ConfirmModal } from './modals/ConfirmModal';
+import { BoardService } from './services/BoardService';
 import { CollectionService } from './services/CollectionService';
 import { NoteService } from './services/NoteService';
 import { PinService } from './services/PinService';
 import { SearchService } from './services/SearchService';
-import { isMarkdownFile, VaultService } from './services/VaultService';
+import { isMarkdownFile, UserFacingError, VaultService } from './services/VaultService';
 import { AppState, nearestExisting, type NavigationState } from './state/AppState';
 import { SettingsStore } from './state/SettingsState';
 import { NoteShelfSettingsTab } from './settings/NoteShelfSettingsTab';
@@ -14,8 +34,13 @@ import type { NavigationSelection } from './types/Navigation';
 import type { NoteShelfSettings } from './types/Settings';
 import { debounce } from './utils/debounce';
 import { Emitter, type Unsubscribe } from './utils/emitter';
-import { parentPath } from './utils/path';
+import { isSameOrDescendant, parentPath, replacePathPrefix } from './utils/path';
+import { AiPanelView } from './views/AiPanelView';
+import { KanbanView } from './views/KanbanView';
 import { NoteShelfView } from './views/NoteShelfView';
+
+/** Settings that require the MCP server to start, stop or restart. */
+const MCP_SETTINGS = ['mcpEnabled', 'mcpPort', 'mcpToken'] as const;
 
 /** Picks the initial selection from the "Default section" preference. */
 export function initialNavigation(
@@ -45,7 +70,13 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 	pins!: PinService;
 	search!: SearchService;
 	actions!: NoteShelfActions;
+	boards!: BoardService;
+	activity!: ActivityLog;
+	ai!: AiTaskService;
+	mcp!: McpController;
 
+	private activeBoard: string | null = null;
+	private readonly activeBoardChanged = new Emitter<void>();
 	private readonly dataChanged = new Emitter<void>();
 	private readonly notifyDataChanged = debounce(
 		() => this.dataChanged.emit(),
@@ -76,8 +107,35 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 			activeFilePath: null,
 		});
 		this.actions = new NoteShelfActions(this);
+		this.boards = new BoardService(this.vault, this.app.metadataCache, this.settingsStore);
+		this.activity = new ActivityLog();
+		this.ai = new AiTaskService({
+			vault: this.vault,
+			metadata: this.app.metadataCache,
+			boards: this.boards,
+			notes: this.notes,
+			log: this.activity,
+			requiresApproval: () => this.settingsStore.value.mcpRequireApproval,
+			approve: ({ title, summary }) =>
+				ConfirmModal.open(this.app, {
+					title,
+					message: summary,
+					details: [
+						`Requested by ${this.mcp.status.clientName ?? 'an AI client'} over MCP.`,
+					],
+					confirmText: 'Apply',
+				}),
+		});
+		this.mcp = new McpController({
+			settings: this.settingsStore,
+			service: this.ai,
+			version: this.manifest.version,
+			isDesktop: Platform.isDesktopApp,
+		});
 
 		this.registerView(VIEW_TYPE_NOTESHELF, (leaf) => new NoteShelfView(leaf, this));
+		this.registerView(VIEW_TYPE_KANBAN, (leaf) => new KanbanView(leaf, this));
+		this.registerView(VIEW_TYPE_AI_PANEL, (leaf) => new AiPanelView(leaf, this));
 		this.addRibbonIcon(NOTESHELF_ICON, 'Open NoteShelf', () => void this.activateView());
 		this.registerCommands();
 		this.addSettingTab(new NoteShelfSettingsTab(this.app, this));
@@ -87,7 +145,9 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 		this.register(() => {
 			this.notifyDataChanged.cancel();
 			this.dataChanged.clear();
+			this.activeBoardChanged.clear();
 		});
+		this.register(() => void this.mcp.stop());
 
 		this.app.workspace.onLayoutReady(() => this.handleLayoutReady());
 	}
@@ -109,6 +169,77 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 
 	onDataChanged(listener: () => void): Unsubscribe {
 		return this.dataChanged.on(listener);
+	}
+
+	getActiveBoard(): string | null {
+		return this.activeBoard;
+	}
+
+	setActiveBoard(path: string | null): void {
+		if (path === this.activeBoard) return;
+		this.activeBoard = path;
+		this.activeBoardChanged.emit();
+	}
+
+	onActiveBoardChanged(listener: () => void): Unsubscribe {
+		return this.activeBoardChanged.on(listener);
+	}
+
+	/**
+	 * Opens a collection's board in the main area, reusing a tab that already
+	 * shows it. Creates the board settings with the default stages if needed.
+	 */
+	async openBoard(path: string): Promise<void> {
+		try {
+			this.boards.ensureBoard(path);
+		} catch (error) {
+			if (error instanceof UserFacingError) new Notice(error.message);
+			else throw error;
+			return;
+		}
+		const { workspace } = this.app;
+		const existing = workspace
+			.getLeavesOfType(VIEW_TYPE_KANBAN)
+			.find((leaf) => leaf.view instanceof KanbanView && leaf.view.projectPath === path);
+		const leaf = existing ?? workspace.getLeaf('tab');
+		if (!existing) {
+			await leaf.setViewState({
+				type: VIEW_TYPE_KANBAN,
+				active: true,
+				state: { project: path },
+			});
+		}
+		await workspace.revealLeaf(leaf);
+		this.setActiveBoard(path);
+		// With AI access on, keep the context panel next to the board without taking focus.
+		if (
+			this.settingsStore.value.mcpEnabled &&
+			workspace.getLeavesOfType(VIEW_TYPE_AI_PANEL).length === 0
+		) {
+			await workspace.ensureSideLeaf(VIEW_TYPE_AI_PANEL, 'right', {
+				active: false,
+				reveal: false,
+			});
+		}
+	}
+
+	async openAiPanel(): Promise<void> {
+		const leaf = await this.app.workspace.ensureSideLeaf(VIEW_TYPE_AI_PANEL, 'right', {
+			active: true,
+			reveal: true,
+		});
+		await this.app.workspace.revealLeaf(leaf);
+	}
+
+	/** Board for the selected collection, or for the folder of the active note. */
+	private boardTarget(): string | null {
+		const { selection } = this.state.value;
+		if (selection.kind === 'collection' && this.vault.folderExists(selection.path)) {
+			return selection.path;
+		}
+		const file = this.app.workspace.getActiveFile();
+		const folder = isMarkdownFile(file) ? parentPath(file.path) : '';
+		return folder === '' ? null : folder;
 	}
 
 	refresh(): void {
@@ -179,6 +310,21 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				this.settingsStore.update({ compactMode: !this.settingsStore.value.compactMode }),
 		});
 		this.addCommand({
+			id: 'open-board',
+			name: 'Open board for selected collection',
+			checkCallback: (checking) => {
+				const target = this.boardTarget();
+				if (target === null) return false;
+				if (!checking) void this.openBoard(target);
+				return true;
+			},
+		});
+		this.addCommand({
+			id: 'open-ai-panel',
+			name: 'Open AI context panel',
+			callback: () => void this.openAiPanel(),
+		});
+		this.addCommand({
 			id: 'reveal-active-note',
 			name: 'Show collection of current note',
 			checkCallback: (checking) => {
@@ -208,6 +354,7 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 		this.search.initialize();
 		this.registerVaultEvents();
 		this.dataChanged.emit();
+		void this.mcp.sync();
 	}
 
 	/** Falls back gracefully when a remembered folder no longer exists. */
@@ -248,7 +395,16 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				this.pins.handleDelete(file.path);
 				this.search.handleDelete(file.path);
 				this.notes.forget(file.path);
-				if (file instanceof TFolder) this.collections.handleDelete(file.path);
+				if (file instanceof TFolder) {
+					this.collections.handleDelete(file.path);
+					this.boards.handleDelete(file.path);
+					if (
+						this.activeBoard !== null &&
+						isSameOrDescendant(this.activeBoard, file.path)
+					)
+						this.setActiveBoard(null);
+				}
+				this.activity.handleDelete(file.path);
 				this.collections.invalidate();
 				this.state.handleDelete(file.path, (path) => this.vault.folderExists(path));
 				this.notifyDataChanged();
@@ -259,7 +415,15 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				this.pins.handleRename(oldPath, file.path);
 				this.search.handleRename(oldPath, file.path);
 				this.notes.forget(oldPath);
-				if (file instanceof TFolder) this.collections.handleRename(oldPath, file.path);
+				if (file instanceof TFolder) {
+					this.collections.handleRename(oldPath, file.path);
+					this.boards.handleRename(oldPath, file.path);
+					if (this.activeBoard !== null) {
+						const renamed = replacePathPrefix(this.activeBoard, oldPath, file.path);
+						if (renamed !== null) this.setActiveBoard(renamed);
+					}
+				}
+				this.activity.handleRename(oldPath, file.path);
 				this.collections.invalidate();
 				this.state.handleRename(oldPath, file.path);
 				this.notifyDataChanged();
@@ -291,6 +455,12 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 						.setIcon(NOTESHELF_ICON)
 						.onClick(() => void this.revealCollection(file.path)),
 				);
+				menu.addItem((item) =>
+					item
+						.setTitle('Open as board')
+						.setIcon(BOARD_ICON)
+						.onClick(() => void this.openBoard(file.path)),
+				);
 			}),
 		);
 	}
@@ -313,5 +483,7 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 			this.search.rebuild();
 		if (keys.has('searchScope'))
 			this.state.set({ searchScope: this.settingsStore.value.searchScope });
+		if (MCP_SETTINGS.some((key) => keys.has(key)) && this.app.workspace.layoutReady)
+			void this.mcp.sync();
 	}
 }

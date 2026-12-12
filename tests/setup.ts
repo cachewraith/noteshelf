@@ -2,6 +2,7 @@
  * Obsidian extends DOM prototypes with helpers such as createDiv and addClass.
  * These polyfills reproduce the behavior NoteShelf relies on, for tests only.
  */
+import { createRequire } from 'node:module';
 import { afterEach } from 'vitest';
 import { Menu, Modal, Notice } from './mocks/obsidian';
 
@@ -143,6 +144,9 @@ class VisibleIntersectionObserver {
 }
 Object.assign(globalThis, { IntersectionObserver: VisibleIntersectionObserver });
 Object.assign(window, { IntersectionObserver: VisibleIntersectionObserver });
+
+// Obsidian's desktop renderer exposes Node's require on window.
+Object.assign(window, { require: createRequire(import.meta.url) });
 
 afterEach(() => {
 	Notice.messages.length = 0;

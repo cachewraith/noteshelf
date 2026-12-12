@@ -1,7 +1,8 @@
 import { App } from '../mocks/obsidian';
 import manifestJson from '../../manifest.json';
 import NoteShelfPlugin from '../../src/main';
-import { VIEW_TYPE_NOTESHELF } from '../../src/constants';
+import { VIEW_TYPE_KANBAN, VIEW_TYPE_NOTESHELF } from '../../src/constants';
+import type { KanbanView } from '../../src/views/KanbanView';
 import { NoteShelfView } from '../../src/views/NoteShelfView';
 
 export type VaultSpec = Record<
@@ -21,6 +22,10 @@ export async function setup(files: VaultSpec = {}, savedData: unknown = null): P
 		if (path.endsWith('/')) app.vault.addFolder(path.slice(0, -1));
 		else if (typeof spec === 'string') app.vault.addFile(path, spec);
 		else app.vault.addFile(path, spec.content ?? '', spec);
+	}
+	// Obsidian has parsed every note's frontmatter by the time plugins load.
+	for (const file of app.vault.getMarkdownFiles()) {
+		app.metadataCache.updateFrontmatter(file, app.vault.peek(file.path) ?? '', true);
 	}
 	const plugin = new NoteShelfPlugin(app as never, manifestJson);
 	(plugin as unknown as { storedData: unknown }).storedData = savedData;
@@ -108,4 +113,44 @@ export function key(el: Element, keyName: string, init: KeyboardEventInit = {}):
 export function typeInto(input: HTMLInputElement, value: string): void {
 	input.value = value;
 	input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** Opens a collection's board and waits for it to render. */
+export async function openBoard(harness: Harness, path: string): Promise<KanbanView> {
+	await harness.plugin.openBoard(path);
+	const leaf = harness.app.workspace
+		.getLeavesOfType(VIEW_TYPE_KANBAN)
+		.find((candidate) => (candidate.view as unknown as KanbanView).projectPath === path);
+	if (!leaf) throw new Error('Board did not open');
+	await settle(20);
+	return leaf.view as unknown as KanbanView;
+}
+
+/** Titles of the cards in each column, keyed by stage. */
+export function boardColumns(view: KanbanView): Record<string, string[]> {
+	const result: Record<string, string[]> = {};
+	for (const column of Array.from(
+		view.contentEl.querySelectorAll<HTMLElement>('.noteshelf-board-column'),
+	)) {
+		result[column.getAttribute('data-stage') ?? ''] = Array.from(
+			column.querySelectorAll('.noteshelf-board-card-title'),
+		).map((el) => el.textContent ?? '');
+	}
+	return result;
+}
+
+export function boardCard(view: KanbanView, path: string): HTMLElement {
+	const el = view.contentEl.querySelector<HTMLElement>(
+		`.noteshelf-board-card[data-path="${CSS.escape(path)}"]`,
+	);
+	if (!el) throw new Error(`Missing card ${path}`);
+	return el;
+}
+
+export function boardColumn(view: KanbanView, stage: string): HTMLElement {
+	const el = view.contentEl.querySelector<HTMLElement>(
+		`.noteshelf-board-column[data-stage="${CSS.escape(stage)}"]`,
+	);
+	if (!el) throw new Error(`Missing column ${stage}`);
+	return el;
 }

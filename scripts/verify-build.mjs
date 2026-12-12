@@ -20,13 +20,27 @@ if (existsSync('main.js')) {
 			'main.js requires a Node.js or Electron module but manifest.isDesktopOnly is false.',
 		);
 	}
-	// No network access and no dynamic code execution.
+	// The desktop-only MCP server may load node:http, but only through the
+	// optional `window.require?.()` that exists only in the desktop app.
+	const allowedLazyModules = new Set(['node:http']);
+	for (const match of bundle.matchAll(/require\?\.\((["'])([^"']+)\1\)/g)) {
+		if (!allowedLazyModules.has(match[2])) {
+			errors.push(`main.js lazily requires ${match[2]}, which is not on the allowlist.`);
+		}
+	}
+	for (const match of bundle.matchAll(/(\w+)\.require\?\.\(/g)) {
+		if (match[1] !== 'window')
+			errors.push(`main.js calls ${match[1]}.require?.(); use window.`);
+	}
+	// No outgoing network access and no dynamic code execution. (The opt-in MCP
+	// server only listens on 127.0.0.1; see README → AI access over MCP.)
 	for (const [pattern, label] of [
 		[/\bfetch\(/, 'fetch()'],
 		[/XMLHttpRequest/, 'XMLHttpRequest'],
 		[/new WebSocket\(/, 'WebSocket'],
 		[/\beval\(/, 'eval()'],
 		[/new Function\(/, 'new Function()'],
+		[/\bimport\(/, 'dynamic import()'],
 		[/\.innerHTML\s*=/, 'innerHTML assignment'],
 		[/\.outerHTML\s*=/, 'outerHTML assignment'],
 		[/insertAdjacentHTML/, 'insertAdjacentHTML'],

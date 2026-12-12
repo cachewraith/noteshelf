@@ -1,4 +1,8 @@
 import type { App } from 'obsidian';
+import type { ActivityLog } from './ai/ActivityLog';
+import type { AiTaskService } from './ai/AiTaskService';
+import type { McpController } from './mcp/McpController';
+import type { BoardService } from './services/BoardService';
 import type { NoteShelfActions } from './controllers/NoteShelfActions';
 import type { CollectionService } from './services/CollectionService';
 import type { NoteService } from './services/NoteService';
@@ -20,10 +24,22 @@ export interface NoteShelfContext {
 	readonly pins: PinService;
 	readonly search: SearchService;
 	readonly actions: NoteShelfActions;
+	readonly boards: BoardService;
+	readonly ai: AiTaskService;
+	readonly activity: ActivityLog;
+	readonly mcp: McpController;
 	/** Subscribes to coalesced vault changes that affect navigation. */
 	onDataChanged(listener: () => void): Unsubscribe;
 	/** Invalidates cached navigation data and refreshes open views. */
 	refresh(): void;
 	/** Drops the search index and preview cache. */
 	rebuildSearchIndex(): void;
+	/** Opens (or reveals) the board of a collection in the main area. */
+	openBoard(path: string): Promise<void>;
+	/** Opens the AI context panel in the right sidebar. */
+	openAiPanel(): Promise<void>;
+	/** Project of the board the user worked with last, shown in the AI panel. */
+	getActiveBoard(): string | null;
+	setActiveBoard(path: string | null): void;
+	onActiveBoardChanged(listener: () => void): Unsubscribe;
 }

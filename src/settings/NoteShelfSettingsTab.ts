@@ -1,7 +1,11 @@
-import { PluginSettingTab, Setting, type App, type Plugin } from 'obsidian';
+import { Notice, Platform, PluginSettingTab, Setting, type App, type Plugin } from 'obsidian';
+import { formatLabelList, parseLabelList } from '../board/labels';
+import { formatColumnList, isValidPropertyName, parseColumnList } from '../board/stages';
 import { SORT_LABELS } from '../components/ContextMenu';
 import { RECENT_LIMIT_MAX, RECENT_LIMIT_MIN } from '../constants';
+import { claudeCodeCommand, httpClientConfig, stdioBridgeConfig } from '../mcp/clientConfig';
 import { ConfirmModal } from '../modals/ConfirmModal';
+import { MCP_PORT_MAX, MCP_PORT_MIN } from '../utils/validation';
 import { FolderSuggestModal } from '../modals/FolderSuggestModal';
 import type { NoteShelfContext } from '../context';
 import type { DefaultSection, NoteShelfSettings, SortOrder } from '../types/Settings';
@@ -32,7 +36,214 @@ export class NoteShelfSettingsTab extends PluginSettingTab {
 		this.renderNavigation(containerEl);
 		this.renderBehavior(containerEl);
 		this.renderSearch(containerEl);
+		this.renderBoards(containerEl);
+		this.renderAi(containerEl);
 		this.renderMaintenance(containerEl);
+	}
+
+	override hide(): void {
+		this.unsubscribeStatus?.();
+		this.unsubscribeStatus = null;
+	}
+
+	private unsubscribeStatus: (() => void) | null = null;
+
+	private copy(text: string, what: string): void {
+		void navigator.clipboard.writeText(text).then(
+			() => new Notice(`${what} copied. It contains your access token; keep it private.`),
+			() => new Notice('Could not copy to the clipboard.'),
+		);
+	}
+
+	private renderBoards(el: HTMLElement): void {
+		new Setting(el).setName('Boards').setHeading();
+		new Setting(el)
+			.setName('Status property')
+			.setDesc(
+				"Frontmatter property that holds a task's stage. Moving a card changes only this property.",
+			)
+			.addText((text) =>
+				text.setValue(this.value.statusProperty).onChange((value) => {
+					if (isValidPropertyName(value)) this.save({ statusProperty: value.trim() });
+				}),
+			);
+		new Setting(el)
+			.setName('Default stages')
+			.setDesc('Stages for new boards, separated by commas. Each board can change its own.')
+			.addText((text) =>
+				text.setValue(formatColumnList(this.value.defaultColumns)).onChange((value) => {
+					const result = parseColumnList(value);
+					if (result.ok) this.save({ defaultColumns: result.columns });
+				}),
+			);
+
+		const boards = Object.entries(this.value.boards).sort(([a], [b]) => a.localeCompare(b));
+		if (boards.length === 0) {
+			new Setting(el)
+				.setName('No boards yet')
+				.setDesc('Right-click a collection and choose “Open as board”.');
+			return;
+		}
+		for (const [path, board] of boards) {
+			new Setting(el)
+				.setName(path)
+				.setDesc(
+					`${formatColumnList(board.columns)}${board.shareWithAi ? ' · Shared with AI' : ''}`,
+				)
+				.addText((text) =>
+					text
+						.setPlaceholder('AI labels, e.g. #ai')
+						.setValue(formatLabelList(board.aiLabels))
+						.onChange((value) => {
+							const result = parseLabelList(value);
+							if (result.ok) this.plugin.boards.setAiLabels(path, result.labels);
+						}),
+				)
+				.addToggle((toggle) =>
+					toggle.setValue(board.shareWithAi).onChange((value) => {
+						this.plugin.boards.setShareWithAi(path, value);
+						this.display();
+					}),
+				)
+				.addExtraButton((button) =>
+					button
+						.setIcon('kanban')
+						.setTooltip('Open board')
+						.onClick(() => void this.plugin.openBoard(path)),
+				)
+				.addExtraButton((button) =>
+					button
+						.setIcon('trash-2')
+						.setTooltip('Remove board (notes are kept)')
+						.onClick(() => {
+							this.plugin.boards.removeBoard(path);
+							this.display();
+						}),
+				);
+		}
+	}
+
+	private renderAi(el: HTMLElement): void {
+		new Setting(el).setName('AI access over MCP').setHeading();
+		if (!Platform.isDesktopApp) {
+			new Setting(el)
+				.setName('Desktop only')
+				.setDesc('AI access needs the Obsidian desktop app. Boards work on every device.');
+			return;
+		}
+		new Setting(el)
+			.setName('Allow AI clients to work with boards')
+			.setDesc(
+				'Runs a Model Context Protocol server on this computer at 127.0.0.1 (never on the network). MCP clients such as Claude Code can then read shared projects and move, create and comment on tasks. They cannot delete notes. Off by default.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.value.mcpEnabled).onChange((value) => {
+					this.save({ mcpEnabled: value });
+					this.display();
+				}),
+			);
+		if (!this.value.mcpEnabled) return;
+
+		const status = new Setting(el).setName('Status');
+		const updateStatus = (): void => {
+			const current = this.plugin.mcp.status;
+			const text =
+				current.state === 'listening'
+					? `Listening on ${this.plugin.mcp.endpoint}${current.clientName ? ` · last client: ${current.clientName}` : ''}`
+					: current.state === 'error'
+						? `Not running: ${current.error ?? 'unknown error'}`
+						: current.state === 'starting'
+							? 'Starting…'
+							: 'Off';
+			status.setDesc(text);
+		};
+		updateStatus();
+		this.unsubscribeStatus?.();
+		this.unsubscribeStatus = this.plugin.mcp.onChange(updateStatus);
+
+		new Setting(el)
+			.setName('Port')
+			.setDesc(`Local port of the server, between ${MCP_PORT_MIN} and ${MCP_PORT_MAX}.`)
+			.addText((text) =>
+				text.setValue(String(this.value.mcpPort)).onChange((value) => {
+					const port = Number(value);
+					if (Number.isInteger(port) && port >= MCP_PORT_MIN && port <= MCP_PORT_MAX)
+						this.save({ mcpPort: port });
+				}),
+			);
+		new Setting(el)
+			.setName('Access token')
+			.setDesc(
+				"Clients must send this token. It is stored in this vault's plugin data. Regenerate it to disconnect every client.",
+			)
+			.addButton((button) =>
+				button.setButtonText('Copy').onClick(() => this.copy(this.value.mcpToken, 'Token')),
+			)
+			.addButton((button) =>
+				markDestructive(button.setButtonText('Regenerate')).onClick(async () => {
+					const confirmed = await ConfirmModal.open(this.app, {
+						title: 'Regenerate the access token?',
+						message:
+							'Connected AI clients stop working until you give them the new token.',
+						confirmText: 'Regenerate',
+						destructive: true,
+					});
+					if (!confirmed) return;
+					this.plugin.mcp.regenerateToken();
+					this.display();
+				}),
+			);
+		this.toggle(
+			el,
+			'Ask before applying AI changes',
+			'Show a confirmation in Obsidian before an AI moves, creates or comments on a task.',
+			'mcpRequireApproval',
+		);
+		new Setting(el)
+			.setName('Connect a client')
+			.setDesc(
+				'Claude Code: run the command in a terminal. Claude Desktop and other clients that start local servers: add the bridge configuration (needs Node.js). Clients that accept a URL: use the HTTP configuration.',
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Claude Code command')
+					.onClick(() =>
+						this.copy(
+							claudeCodeCommand(this.plugin.mcp.endpoint, this.value.mcpToken),
+							'Command',
+						),
+					),
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Bridge config')
+					.onClick(() =>
+						this.copy(
+							stdioBridgeConfig(this.plugin.mcp.endpoint, this.value.mcpToken),
+							'Configuration',
+						),
+					),
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('HTTP config')
+					.onClick(() =>
+						this.copy(
+							httpClientConfig(this.plugin.mcp.endpoint, this.value.mcpToken),
+							'Configuration',
+						),
+					),
+			);
+		new Setting(el)
+			.setName('Shared projects')
+			.setDesc(
+				'AI clients only see boards you share, under Boards above or in the AI context panel.',
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Open AI context panel')
+					.onClick(() => void this.plugin.openAiPanel()),
+			);
 	}
 
 	private get value(): Readonly<NoteShelfSettings> {
