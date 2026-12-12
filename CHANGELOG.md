@@ -5,7 +5,7 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-12
 
 First public release.
 
