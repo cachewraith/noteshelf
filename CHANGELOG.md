@@ -5,6 +5,14 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.1.0] - 2026-12-12
+
+### Changed
+
+- **Requires Obsidian 1.13.0 or later.** On older versions of Obsidian, NoteShelf 1.0.2 stays available.
+- Settings use Obsidian's declarative settings API, so every NoteShelf setting now appears in Obsidian's settings search. The default collection is picked with Obsidian's folder field, and boards are listed under **Your boards**, where deleting a board keeps its notes.
+- **Connect a client** (in settings and in the AI context panel) opens a dialog with the setup for Claude Code, stdio bridge clients and HTTP clients, ready to select and copy. NoteShelf no longer uses the clipboard, so the access token never lands in clipboard history unless you copy it.
+
 ## [1.0.2] - 2026-12-12
 
 ### Fixed
