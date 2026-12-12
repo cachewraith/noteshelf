@@ -35,8 +35,6 @@ export default defineConfig(
 		files: ['src/**/*.ts', 'tests/**/*.ts'],
 		rules: {
 			'@typescript-eslint/no-explicit-any': 'error',
-			// The declarative settings API needs Obsidian 1.13; NoteShelf supports 1.7.2 and later.
-			'obsidianmd/settings-tab/prefer-setting-definitions': 'off',
 			'@typescript-eslint/explicit-function-return-type': [
 				'warn',
 				{

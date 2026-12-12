@@ -7,7 +7,7 @@ change must pass, and what to include in a pull request.
 
 - Node.js 22.13 or later (CI runs Node 22 and 24)
 - npm
-- Obsidian 1.7.2 or later for manual testing
+- Obsidian 1.13.0 or later for manual testing
 
 ## Setup
 

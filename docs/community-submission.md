@@ -14,8 +14,8 @@ Repository contents (checked by `npm run validate`):
 - [x] The id was not in use in the published plugin list when this repository was prepared. Check again right before submitting.
 - [x] Name `NoteShelf`: no "Obsidian" and no "Plugin".
 - [x] Description under 250 characters, ends with a period, no emoji, does not start with "This plugin".
-- [x] `minAppVersion` `1.7.2` matches the newest API NoteShelf uses (`Workspace.revealLeaf` returning a promise, `Workspace.ensureSideLeaf`, `Plugin.onUserEnable`).
-- [x] `versions.json` maps `1.0.0` to `1.7.2`.
+- [x] `minAppVersion` `1.13.0` matches the newest API NoteShelf uses (the declarative settings API, `getSettingDefinitions()`, and `ButtonComponent.setDestructive`).
+- [x] `versions.json` maps every release to its minimum Obsidian version; 1.0.x stays available for Obsidian 1.7.2–1.12.
 - [x] `isDesktopOnly` is `false`. The build check confirms that no Node.js or Electron module is loaded at startup; the only Node module, `node:http`, is loaded through `window.require?.()` after a `Platform.isDesktopApp` check, for the opt-in MCP server.
 - [x] No `fundingUrl`, because donations are not set up.
 
@@ -25,7 +25,9 @@ Policy checks:
 - [x] The opt-in local MCP server (127.0.0.1 only, off by default, token protected) is disclosed in the README under “AI access over MCP” → “Network use”, as the developer policies require for any network use.
 - [x] No obfuscated code; the source is in `src/`.
 - [x] Release assets carry GitHub build provenance attestations (`actions/attest-build-provenance` in the Release workflow).
-- [x] Vault enumeration (navigation, counts, search) and clipboard writes (Copy buttons for the MCP token and client setup) are explained in the README under “Data and privacy”.
+- [x] Settings use `getSettingDefinitions()`, so they appear in Obsidian's settings search; there is no `display()` override.
+- [x] No clipboard access: MCP client setup is shown in a dialog for the user to copy.
+- [x] Vault enumeration (navigation, counts, search) is explained in the README under “Data and privacy”.
 - [x] No `innerHTML`, `outerHTML` or `insertAdjacentHTML`.
 - [x] No default hotkeys; command ids do not repeat the plugin id.
 - [x] Uses `this.app`, `registerEvent`, `registerDomEvent`; leaves are not detached on unload.

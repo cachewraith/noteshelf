@@ -48,7 +48,8 @@ These were taken in Obsidian 1.15 with the default theme and a sample vault.
 
 ## Installation
 
-NoteShelf requires Obsidian 1.7.2 or later.
+NoteShelf requires Obsidian 1.13.0 or later. On older versions of Obsidian,
+version 1.0.2 of NoteShelf stays available.
 
 ### From Community plugins
 
@@ -248,7 +249,8 @@ small HTTP server inside Obsidian, at `http://127.0.0.1:27185/mcp` by default.
   (`Authorization: Bearer …`). NoteShelf creates a random 256-bit token the
   first time you turn AI access on. **Regenerate** disconnects every client.
   The token is stored in `.obsidian/plugins/noteshelf/data.json`; treat that
-  file and the copied client setup as secrets.
+  file and the client setup as secrets. NoteShelf never puts the token on the
+  clipboard; it shows the setup for you to copy.
 - **Web pages are refused.** Requests that come from a browser page (they carry
   an `Origin` header) or that use a host name other than `127.0.0.1` or
   `localhost` are rejected, which blocks DNS rebinding attacks.
@@ -310,19 +312,20 @@ URL-encoded folder path.
    clients to work with boards**.
 2. Open a board and turn on **Share this project with AI** in the AI context
    panel (bot icon on the board, or **NoteShelf: Open AI context panel**).
-3. Copy the setup for your client from **Connect a client**. Each copy contains
-   your token.
+3. Choose **Connect a client** (in settings, or in the AI context panel). A
+   dialog shows the setup for each kind of client. Click a box to select it and
+   press Ctrl/Cmd+C to copy it. Each setup contains your token.
 
-**Claude Code.** Click **Claude Code command** and run the copied command in a
-terminal. It looks like this:
+**Claude Code.** Run the command from the **Claude Code** box in a terminal. It
+looks like this:
 
 ```bash
 claude mcp add --transport http noteshelf http://127.0.0.1:27185/mcp \
   --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
-**Claude Desktop and other clients that start local servers.** Click **Bridge
-config** and merge the result into the client's configuration file (for Claude
+**Claude Desktop and other clients that start local servers.** Merge the
+configuration from the second box into the client's configuration file (for Claude
 Desktop, `claude_desktop_config.json`). It uses the
 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge, which needs
 Node.js:
@@ -345,7 +348,8 @@ Node.js:
 }
 ```
 
-**Clients that accept a URL and headers.** Click **HTTP config**.
+**Clients that accept a URL and headers.** Use the configuration from the third
+box.
 
 Obsidian must be running with the vault open for the client to connect. Then
 ask, for example, “List my NoteShelf projects and move _Fix login_ to the next
@@ -361,7 +365,8 @@ adds the panel to the right sidebar.
 
 ## Settings
 
-Open **Settings → NoteShelf**.
+Open **Settings → NoteShelf**. Every NoteShelf setting also appears in Obsidian's
+settings search.
 
 **Appearance**
 
@@ -398,12 +403,12 @@ Open **Settings → NoteShelf**.
 
 **Boards**
 
-| Setting                | What it does                                                             |
-| ---------------------- | ------------------------------------------------------------------------ |
-| Status property        | The frontmatter property that holds a task's stage. `status` by default. |
-| Default stages         | Stages for new boards, separated by commas.                              |
-| AI labels (each board) | Tags a task needs before AI may work on it; empty allows every task.     |
-| Each board             | Share it with AI, open it, or remove the board (the notes are kept).     |
+| Setting                | What it does                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| Status property        | The frontmatter property that holds a task's stage. `status` by default.     |
+| Default stages         | Stages for new boards, separated by commas.                                  |
+| AI labels (each board) | Tags a task needs before AI may work on it; empty allows every task.         |
+| Your boards            | Share each board with AI, open it, or delete the board (the notes are kept). |
 
 **AI access over MCP** (desktop only)
 
@@ -411,9 +416,9 @@ Open **Settings → NoteShelf**.
 | ------------------------------------ | ------------------------------------------------------------------ |
 | Allow AI clients to work with boards | Runs the local MCP server. Off by default.                         |
 | Port                                 | The local port, 27185 by default.                                  |
-| Access token                         | Copy the token, or regenerate it to disconnect every client.       |
 | Ask before applying AI changes       | Confirm each AI change in Obsidian first.                          |
-| Connect a client                     | Copy the setup for Claude Code, a stdio bridge, or an HTTP client. |
+| Connect a client                     | Show the setup for Claude Code, a stdio bridge, or an HTTP client. |
+| Regenerate access token              | Create a new token, which disconnects every client.                |
 
 **Maintenance**: refresh navigation, rebuild the search index, or reset all
 settings. Resetting keeps your pinned notes, collection colors, boards and
@@ -473,8 +478,7 @@ name and a screenshot.
 - To show collections, counts, lists and search results, NoteShelf reads the
   vault's list of files and folders through Obsidian's API. It does not send
   that list anywhere.
-- It writes to the clipboard only when you click a **Copy** button for the AI
-  access token or client setup, and never reads from the clipboard.
+- It does not read from or write to the clipboard.
 - It never edits a note while you browse. Reading previews and building the
   search index use Obsidian's read-only file access.
 - Notes are only renamed, moved, created or deleted when you choose to, using

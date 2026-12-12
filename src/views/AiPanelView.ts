@@ -4,7 +4,7 @@ import { formatLabelList, parseLabelList } from '../board/labels';
 import { createIconButton } from '../components/Header';
 import { AI_PANEL_ICON, VIEW_TYPE_AI_PANEL } from '../constants';
 import type { NoteShelfContext } from '../context';
-import { claudeCodeCommand } from '../mcp/clientConfig';
+import { ClientSetupModal } from '../modals/ClientSetupModal';
 import type { McpStatus } from '../mcp/McpController';
 import { UserFacingError } from '../services/VaultService';
 import { formatFullDate, formatNoteDate } from '../utils/date';
@@ -228,20 +228,14 @@ export class AiPanelView extends ItemView {
 					: ` · last request ${formatNoteDate(status.lastRequestAt, Date.now()).toLowerCase()}`;
 			section.createDiv({ cls: 'noteshelf-ai-muted', text: `${client}${last}` });
 			const actions = section.createDiv({ cls: 'noteshelf-ai-actions' });
-			const copy = actions.createEl('button', { text: 'Copy Claude Code command' });
-			copy.addEventListener('click', () => {
-				const command = claudeCodeCommand(
+			const setup = actions.createEl('button', { text: 'Connect a client…' });
+			setup.addEventListener('click', () =>
+				new ClientSetupModal(
+					this.app,
 					this.ctx.mcp.endpoint,
-					this.ctx.settingsStore.value.mcpToken,
-				);
-				void navigator.clipboard.writeText(command).then(
-					() =>
-						new Notice(
-							'Command copied. It contains your access token; keep it private.',
-						),
-					() => new Notice('Could not copy to the clipboard.'),
-				);
-			});
+					this.ctx.mcp.ensureToken(),
+				).open(),
+			);
 		}
 	}
 

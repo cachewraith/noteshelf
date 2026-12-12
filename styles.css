@@ -1620,3 +1620,38 @@ body.is-mobile .noteshelf-card-drill.clickable-icon {
 	color: var(--ns-text);
 	background-color: var(--ns-accent-strong);
 }
+
+/* ------------------------------------------------------------------ */
+/* Client setup dialog                                                 */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-setup-warning {
+	margin-top: 0;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-setup-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ns-space-1);
+	margin-bottom: var(--ns-space-4);
+}
+
+.noteshelf-modal .noteshelf-setup-title {
+	margin: 0;
+	font-size: var(--ns-font-body);
+}
+
+.noteshelf-setup-help,
+.noteshelf-setup-hint {
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-setup-text {
+	width: 100%;
+	font-family: var(--font-monospace);
+	font-size: var(--ns-font-meta);
+	resize: vertical;
+}

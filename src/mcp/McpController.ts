@@ -106,6 +106,16 @@ export class McpController {
 		return this.queue;
 	}
 
+	/** The vault's access token, created now if it does not exist yet. */
+	ensureToken(): string {
+		let token = this.deps.settings.value.mcpToken;
+		if (token === '') {
+			token = generateToken();
+			this.deps.settings.update({ mcpToken: token });
+		}
+		return token;
+	}
+
 	regenerateToken(): void {
 		this.deps.settings.update({ mcpToken: generateToken() });
 	}
@@ -120,11 +130,7 @@ export class McpController {
 			await this.shutdown('off');
 			return;
 		}
-		let token = this.deps.settings.value.mcpToken;
-		if (token === '') {
-			token = generateToken();
-			this.deps.settings.update({ mcpToken: token });
-		}
+		const token = this.ensureToken();
 		if (this.server && this.running?.port === mcpPort && this.running.token === token) return;
 
 		await this.shutdown('starting');

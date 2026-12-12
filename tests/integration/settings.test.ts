@@ -1,8 +1,10 @@
-import { Modal, Setting } from '../mocks/obsidian';
+import { Modal } from '../mocks/obsidian';
 import { describe, expect, it } from 'vitest';
+import { ClientSetupModal } from '../../src/modals/ClientSetupModal';
 import { ConfirmModal } from '../../src/modals/ConfirmModal';
-import type { NoteShelfSettingsTab } from '../../src/settings/NoteShelfSettingsTab';
-import { card, click, openView, settle, setup } from './harness';
+import { NoteShelfSettingsTab } from '../../src/settings/NoteShelfSettingsTab';
+import { renderSettings } from './settingsRenderer';
+import { card, click, openView, settle, setup, typeInto } from './harness';
 
 function stored(harness: Awaited<ReturnType<typeof setup>>): Record<string, unknown> {
 	return (harness.plugin as unknown as { storedData: Record<string, unknown> }).storedData;
@@ -91,50 +93,173 @@ describe('settings persistence', () => {
 });
 
 describe('settings tab', () => {
-	function renderTab(harness: Awaited<ReturnType<typeof setup>>): NoteShelfSettingsTab {
-		const tab = harness.app.settingTabs[0] as unknown as NoteShelfSettingsTab;
-		Setting.all = [];
-		tab.display();
-		return tab;
+	function tabOf(harness: Awaited<ReturnType<typeof setup>>): NoteShelfSettingsTab {
+		return harness.app.settingTabs[0] as unknown as NoteShelfSettingsTab;
 	}
 
-	it('groups settings under headings without the word "settings"', async () => {
+	function render(harness: Awaited<ReturnType<typeof setup>>) {
+		return renderSettings(tabOf(harness));
+	}
+
+	it('uses the declarative settings API with headings that avoid the word "settings"', async () => {
 		const harness = await setup();
-		renderTab(harness);
-		const headings = Setting.all.filter((s) => s.isHeading).map((s) => s.nameEl.textContent);
-		expect(headings).toEqual([
+		const tab = render(harness);
+		expect(tab.headings).toEqual([
 			'Appearance',
 			'Navigation',
 			'Behavior',
 			'Search',
 			'Boards',
+			'Your boards',
 			'AI access over MCP',
 			'Maintenance',
 		]);
+		// Obsidian only calls display() when there are no definitions.
+		expect(
+			Object.prototype.hasOwnProperty.call(NoteShelfSettingsTab.prototype, 'display'),
+		).toBe(false);
 	});
 
-	it('updates the store from controls', async () => {
+	it('reads and writes the settings store through its controls', async () => {
 		const harness = await setup();
-		renderTab(harness);
-		const compact = Setting.all.find((s) => s.nameEl.textContent === 'Compact layout');
-		const toggle = compact?.components[0] as { toggle(): void };
-		toggle.toggle();
+		const tab = render(harness);
+		(tab.row('Compact layout').components[0] as { toggle(): void }).toggle();
 		expect(harness.plugin.settingsStore.value.compactMode).toBe(true);
-
-		const openIn = Setting.all.find((s) => s.nameEl.textContent === 'Open notes in');
-		(openIn?.components[0] as { select(v: string): void }).select('new-tab');
+		(tab.row('Open notes in').components[0] as { select(v: string): void }).select('new-tab');
 		expect(harness.plugin.settingsStore.value.openMode).toBe('new-tab');
+
+		const stages = tab.row('Default stages').components[0] as { inputEl: HTMLInputElement };
+		expect(stages.inputEl.value).toBe('Backlog, To do, In progress, Review, Done');
+		typeInto(stages.inputEl, 'Ideas, Doing, Done');
+		expect(harness.plugin.settingsStore.value.defaultColumns).toEqual([
+			'Ideas',
+			'Doing',
+			'Done',
+		]);
+		typeInto(stages.inputEl, 'A, a');
+		expect(tab.row('Default stages').settingEl.getAttribute('data-error')).toBe(
+			'“a” is listed twice.',
+		);
+		expect(harness.plugin.settingsStore.value.defaultColumns).toEqual([
+			'Ideas',
+			'Doing',
+			'Done',
+		]);
+
+		const property = tab.row('Status property').components[0] as { inputEl: HTMLInputElement };
+		typeInto(property.inputEl, 'bad:name');
+		expect(harness.plugin.settingsStore.value.statusProperty).toBe('status');
+		typeInto(property.inputEl, 'stage');
+		expect(harness.plugin.settingsStore.value.statusProperty).toBe('stage');
 	});
 
-	it('resets preferences after confirmation and keeps pins', async () => {
-		const harness = await setup({ 'a.md': '' }, { compactMode: true, pinnedPaths: ['a.md'] });
-		renderTab(harness);
-		const reset = Setting.all.find((s) => s.nameEl.textContent === 'Reset settings');
-		click(reset?.controlEl.querySelector('button') as Element);
+	it('shows the default collection only when it is used', async () => {
+		const harness = await setup({ 'Work/a.md': '' });
+		expect(render(harness).names()).not.toContain('Default collection');
+		harness.plugin.settingsStore.update({ defaultSection: 'collection' });
+		const tab = render(harness);
+		const field = tab.row('Default collection').components[0] as { inputEl: HTMLInputElement };
+		typeInto(field.inputEl, '/Work/');
+		expect(harness.plugin.settingsStore.value.defaultCollection).toBe('Work');
+	});
+
+	it('lists boards, edits their AI settings and removes them without touching notes', async () => {
+		const harness = await setup({ 'P/a.md': '---\nstatus: Done\n---\n' });
+		expect(render(harness).emptyStates[0]).toContain('No boards yet');
+		harness.plugin.boards.ensureBoard('P');
+		const tab = render(harness);
+		const row = tab.row('P');
+		(row.components[0] as { inputEl: HTMLInputElement }).inputEl.value = '#ai';
+		(row.components[0] as { inputEl: HTMLInputElement }).inputEl.dispatchEvent(
+			new Event('input'),
+		);
+		(row.components[1] as { toggle(): void }).toggle();
+		expect(harness.plugin.settingsStore.value.boards.P).toMatchObject({
+			shareWithAi: true,
+			aiLabels: ['ai'],
+		});
+		tab.deleteFromList('Your boards', 0);
+		expect(harness.plugin.settingsStore.value.boards).toEqual({});
+		expect(harness.app.vault.peek('P/a.md')).toBe('---\nstatus: Done\n---\n');
+	});
+
+	it('updates the tab when boards or conditional settings change', async () => {
+		const harness = await setup({ 'P/a.md': '' });
+		const tab = tabOf(harness) as unknown as { updateCount: number; refreshCount: number };
+		const updates = tab.updateCount;
+		harness.plugin.boards.ensureBoard('P');
+		expect(tab.updateCount).toBe(updates + 1);
+		harness.plugin.settingsStore.update({ compactMode: true });
+		expect(tab.refreshCount).toBeGreaterThan(0);
+		expect(tab.updateCount).toBe(updates + 1);
+	});
+
+	it('shows AI settings only when AI access is on, and the client setup without the clipboard', async () => {
+		const harness = await setup();
+		expect(render(harness).names()).not.toContain('Port');
+		harness.plugin.settingsStore.update({
+			mcpEnabled: true,
+			mcpPort: 40000 + Math.floor(Math.random() * 20000),
+		});
+		const tab = render(harness);
+		expect(tab.names()).toEqual(
+			expect.arrayContaining([
+				'Status',
+				'Port',
+				'Ask before applying AI changes',
+				'Connect a client',
+			]),
+		);
+		click(tab.row('Connect a client').settingEl);
+		await settle(5);
+		const modal = Modal.latest(ClientSetupModal);
+		const texts = Array.from(modal.contentEl.querySelectorAll('textarea')).map(
+			(area) => area.value,
+		);
+		expect(texts).toHaveLength(3);
+		expect(texts[0]).toContain(
+			`Authorization: Bearer ${harness.plugin.settingsStore.value.mcpToken}`,
+		);
+		expect(modal.contentEl.querySelector('textarea')?.hasAttribute('readonly')).toBe(true);
+		await harness.plugin.mcp.stop();
+	});
+
+	it('regenerates the token after confirmation', async () => {
+		const harness = await setup(
+			{},
+			{
+				mcpEnabled: true,
+				mcpToken: 'a'.repeat(64),
+				mcpPort: 40000 + Math.floor(Math.random() * 20000),
+			},
+		);
+		const tab = render(harness);
+		click(tab.row('Regenerate access token').settingEl);
 		await settle(5);
 		click(Modal.latest(ConfirmModal).contentEl.querySelectorAll('button')[1] as Element);
 		await settle(5);
+		expect(harness.plugin.settingsStore.value.mcpToken).toMatch(/^[0-9a-f]{64}$/);
+		expect(harness.plugin.settingsStore.value.mcpToken).not.toBe('a'.repeat(64));
+		await harness.plugin.mcp.stop();
+	});
+
+	it('resets preferences after confirmation and keeps pins and boards', async () => {
+		const harness = await setup(
+			{ 'a.md': '', 'P/b.md': '' },
+			{ compactMode: true, pinnedPaths: ['a.md'] },
+		);
+		harness.plugin.boards.ensureBoard('P');
+		const tab = render(harness);
+		click(tab.row('Reset settings').settingEl);
+		await settle(5);
+		const confirm = Modal.latest(ConfirmModal);
+		expect(
+			confirm.contentEl.querySelectorAll('button')[1]?.classList.contains('mod-destructive'),
+		).toBe(true);
+		click(confirm.contentEl.querySelectorAll('button')[1] as Element);
+		await settle(5);
 		expect(harness.plugin.settingsStore.value.compactMode).toBe(false);
 		expect(harness.plugin.settingsStore.value.pinnedPaths).toEqual(['a.md']);
+		expect(Object.keys(harness.plugin.settingsStore.value.boards)).toEqual(['P']);
 	});
 });

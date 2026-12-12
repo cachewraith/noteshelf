@@ -981,6 +981,11 @@ export class SearchComponent extends TextComponent {
 
 export class ToggleComponent extends ValueComponent<boolean> {
 	value = false;
+	tooltip = '';
+	setTooltip(tooltip: string): this {
+		this.tooltip = tooltip;
+		return this;
+	}
 	toggleEl = createDiv({ cls: 'checkbox-container' });
 	setValue(value: boolean): this {
 		this.value = value;
@@ -1049,6 +1054,10 @@ export class ButtonComponent {
 	}
 	setWarning(): this {
 		this.buttonEl.classList.add('mod-warning');
+		return this;
+	}
+	setDestructive(): this {
+		this.buttonEl.classList.add('mod-destructive');
 		return this;
 	}
 	setIcon(_icon: string): this {
@@ -1121,12 +1130,30 @@ export class Setting {
 
 export class PluginSettingTab {
 	containerEl = createDiv();
+	settingItems: unknown[] = [];
+	updateCount = 0;
+	refreshCount = 0;
 	constructor(
 		public app: App,
 		public plugin: Plugin,
 	) {}
 	display(): void {}
 	hide(): void {}
+	getSettingDefinitions(): unknown[] {
+		return [];
+	}
+	/** Like Obsidian: stores the definitions; the test renderer draws them. */
+	update(): void {
+		this.updateCount += 1;
+		this.settingItems = this.getSettingDefinitions();
+	}
+	refreshDomState(): void {
+		this.refreshCount += 1;
+	}
+	getControlValue(_key: string): unknown {
+		return undefined;
+	}
+	setControlValue(_key: string, _value: unknown): void | Promise<void> {}
 }
 
 export const Platform = { isMobile: false, isPhone: false, isDesktop: true, isDesktopApp: true };

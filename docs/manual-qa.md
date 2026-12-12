@@ -89,7 +89,7 @@ Use a vault with several thousand notes.
 - [ ] With the setting off, nothing listens on the port (`curl http://127.0.0.1:27185/mcp` fails to connect).
 - [ ] Turning it on shows “Listening on http://127.0.0.1:27185/mcp” in settings and in the AI context panel.
 - [ ] A request without the token gets 401; one with an `Origin` header gets 403.
-- [ ] Claude Code connects with the copied command; `list_projects` shows only shared projects.
+- [ ] **Connect a client** shows three setups with the current token; Claude Code connects with the command from the first one; `list_projects` shows only shared projects.
 - [ ] Asking the client to move a task to the next stage moves the card on an open board and adds an entry to the panel log.
 - [ ] **Undo** in the panel restores the previous status; a task moved again in between is not undone.
 - [ ] With **Ask before applying AI changes** on, a confirmation appears; Cancel leaves the note unchanged and the client gets an error.

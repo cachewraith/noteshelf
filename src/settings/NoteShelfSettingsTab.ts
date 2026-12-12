@@ -1,15 +1,22 @@
-import { Notice, Platform, PluginSettingTab, Setting, type App, type Plugin } from 'obsidian';
+import {
+	Platform,
+	PluginSettingTab,
+	type App,
+	type Plugin,
+	type SettingDefinition,
+	type SettingDefinitionItem,
+	type SettingGroupItem,
+} from 'obsidian';
 import { formatLabelList, parseLabelList } from '../board/labels';
 import { formatColumnList, isValidPropertyName, parseColumnList } from '../board/stages';
 import { SORT_LABELS } from '../components/ContextMenu';
 import { RECENT_LIMIT_MAX, RECENT_LIMIT_MIN } from '../constants';
-import { claudeCodeCommand, httpClientConfig, stdioBridgeConfig } from '../mcp/clientConfig';
-import { ConfirmModal } from '../modals/ConfirmModal';
-import { MCP_PORT_MAX, MCP_PORT_MIN } from '../utils/validation';
-import { FolderSuggestModal } from '../modals/FolderSuggestModal';
 import type { NoteShelfContext } from '../context';
-import type { DefaultSection, NoteShelfSettings, SortOrder } from '../types/Settings';
-import { markDestructive } from '../utils/obsidianCompat';
+import { ClientSetupModal } from '../modals/ClientSetupModal';
+import { ConfirmModal } from '../modals/ConfirmModal';
+import type { DefaultSection, NoteShelfSettings } from '../types/Settings';
+import { normalizeFolderPath } from '../utils/path';
+import { MCP_PORT_MAX, MCP_PORT_MIN } from '../utils/validation';
 
 const DEFAULT_SECTION_LABELS: Record<DefaultSection, string> = {
 	last: 'Last used',
@@ -20,494 +27,491 @@ const DEFAULT_SECTION_LABELS: Record<DefaultSection, string> = {
 	collection: 'Default collection',
 };
 
+type SettingsKey = keyof NoteShelfSettings;
+type BooleanKey = {
+	[K in SettingsKey]: NoteShelfSettings[K] extends boolean ? K : never;
+}[SettingsKey];
+
+/** Settings whose changes add, remove or show other settings. */
+const STRUCTURAL_KEYS: ReadonlySet<SettingsKey> = new Set([
+	'boards',
+	'mcpEnabled',
+	'defaultSection',
+]);
+
+function toggle(key: BooleanKey, name: string, desc: string): SettingDefinition {
+	return { name, desc, control: { type: 'toggle', key } };
+}
+
+/**
+ * NoteShelf's settings, built with Obsidian's declarative settings API so
+ * they appear in the settings search. Values are read from and written to the
+ * plugin's SettingsStore, which validates and persists them.
+ */
 export class NoteShelfSettingsTab extends PluginSettingTab {
 	constructor(
 		app: App,
 		private readonly plugin: Plugin & NoteShelfContext,
 	) {
 		super(app, plugin);
-	}
-
-	override display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
-		containerEl.addClass('noteshelf-settings');
-		this.renderAppearance(containerEl);
-		this.renderNavigation(containerEl);
-		this.renderBehavior(containerEl);
-		this.renderSearch(containerEl);
-		this.renderBoards(containerEl);
-		this.renderAi(containerEl);
-		this.renderMaintenance(containerEl);
-	}
-
-	override hide(): void {
-		this.unsubscribeStatus?.();
-		this.unsubscribeStatus = null;
-	}
-
-	private unsubscribeStatus: (() => void) | null = null;
-
-	private copy(text: string, what: string): void {
-		void navigator.clipboard.writeText(text).then(
-			() => new Notice(`${what} copied. It contains your access token; keep it private.`),
-			() => new Notice('Could not copy to the clipboard.'),
+		// Keep the board list, conditional settings and search index current.
+		plugin.register(
+			plugin.settingsStore.onChange((keys) => {
+				if ([...keys].some((key) => STRUCTURAL_KEYS.has(key))) this.update();
+				else this.refreshDomState();
+			}),
 		);
-	}
-
-	private renderBoards(el: HTMLElement): void {
-		new Setting(el).setName('Boards').setHeading();
-		new Setting(el)
-			.setName('Status property')
-			.setDesc(
-				"Frontmatter property that holds a task's stage. Moving a card changes only this property.",
-			)
-			.addText((text) =>
-				text.setValue(this.value.statusProperty).onChange((value) => {
-					if (isValidPropertyName(value)) this.save({ statusProperty: value.trim() });
-				}),
-			);
-		new Setting(el)
-			.setName('Default stages')
-			.setDesc('Stages for new boards, separated by commas. Each board can change its own.')
-			.addText((text) =>
-				text.setValue(formatColumnList(this.value.defaultColumns)).onChange((value) => {
-					const result = parseColumnList(value);
-					if (result.ok) this.save({ defaultColumns: result.columns });
-				}),
-			);
-
-		const boards = Object.entries(this.value.boards).sort(([a], [b]) => a.localeCompare(b));
-		if (boards.length === 0) {
-			new Setting(el)
-				.setName('No boards yet')
-				.setDesc('Right-click a collection and choose “Open as board”.');
-			return;
-		}
-		for (const [path, board] of boards) {
-			new Setting(el)
-				.setName(path)
-				.setDesc(
-					`${formatColumnList(board.columns)}${board.shareWithAi ? ' · Shared with AI' : ''}`,
-				)
-				.addText((text) =>
-					text
-						.setPlaceholder('AI labels, e.g. #ai')
-						.setValue(formatLabelList(board.aiLabels))
-						.onChange((value) => {
-							const result = parseLabelList(value);
-							if (result.ok) this.plugin.boards.setAiLabels(path, result.labels);
-						}),
-				)
-				.addToggle((toggle) =>
-					toggle.setValue(board.shareWithAi).onChange((value) => {
-						this.plugin.boards.setShareWithAi(path, value);
-						this.display();
-					}),
-				)
-				.addExtraButton((button) =>
-					button
-						.setIcon('kanban')
-						.setTooltip('Open board')
-						.onClick(() => void this.plugin.openBoard(path)),
-				)
-				.addExtraButton((button) =>
-					button
-						.setIcon('trash-2')
-						.setTooltip('Remove board (notes are kept)')
-						.onClick(() => {
-							this.plugin.boards.removeBoard(path);
-							this.display();
-						}),
-				);
-		}
-	}
-
-	private renderAi(el: HTMLElement): void {
-		new Setting(el).setName('AI access over MCP').setHeading();
-		if (!Platform.isDesktopApp) {
-			new Setting(el)
-				.setName('Desktop only')
-				.setDesc('AI access needs the Obsidian desktop app. Boards work on every device.');
-			return;
-		}
-		new Setting(el)
-			.setName('Allow AI clients to work with boards')
-			.setDesc(
-				'Runs a Model Context Protocol server on this computer at 127.0.0.1 (never on the network). MCP clients such as Claude Code can then read shared projects and move, create and comment on tasks. They cannot delete notes. Off by default.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.value.mcpEnabled).onChange((value) => {
-					this.save({ mcpEnabled: value });
-					this.display();
-				}),
-			);
-		if (!this.value.mcpEnabled) return;
-
-		const status = new Setting(el).setName('Status');
-		const updateStatus = (): void => {
-			const current = this.plugin.mcp.status;
-			const text =
-				current.state === 'listening'
-					? `Listening on ${this.plugin.mcp.endpoint}${current.clientName ? ` · last client: ${current.clientName}` : ''}`
-					: current.state === 'error'
-						? `Not running: ${current.error ?? 'unknown error'}`
-						: current.state === 'starting'
-							? 'Starting…'
-							: 'Off';
-			status.setDesc(text);
-		};
-		updateStatus();
-		this.unsubscribeStatus?.();
-		this.unsubscribeStatus = this.plugin.mcp.onChange(updateStatus);
-
-		new Setting(el)
-			.setName('Port')
-			.setDesc(`Local port of the server, between ${MCP_PORT_MIN} and ${MCP_PORT_MAX}.`)
-			.addText((text) =>
-				text.setValue(String(this.value.mcpPort)).onChange((value) => {
-					const port = Number(value);
-					if (Number.isInteger(port) && port >= MCP_PORT_MIN && port <= MCP_PORT_MAX)
-						this.save({ mcpPort: port });
-				}),
-			);
-		new Setting(el)
-			.setName('Access token')
-			.setDesc(
-				"Clients must send this token. It is stored in this vault's plugin data. Regenerate it to disconnect every client.",
-			)
-			.addButton((button) =>
-				button.setButtonText('Copy').onClick(() => this.copy(this.value.mcpToken, 'Token')),
-			)
-			.addButton((button) =>
-				markDestructive(button.setButtonText('Regenerate')).onClick(async () => {
-					const confirmed = await ConfirmModal.open(this.app, {
-						title: 'Regenerate the access token?',
-						message:
-							'Connected AI clients stop working until you give them the new token.',
-						confirmText: 'Regenerate',
-						destructive: true,
-					});
-					if (!confirmed) return;
-					this.plugin.mcp.regenerateToken();
-					this.display();
-				}),
-			);
-		this.toggle(
-			el,
-			'Ask before applying AI changes',
-			'Show a confirmation in Obsidian before an AI moves, creates or comments on a task.',
-			'mcpRequireApproval',
-		);
-		new Setting(el)
-			.setName('Connect a client')
-			.setDesc(
-				'Claude Code: run the command in a terminal. Claude Desktop and other clients that start local servers: add the bridge configuration (needs Node.js). Clients that accept a URL: use the HTTP configuration.',
-			)
-			.addButton((button) =>
-				button
-					.setButtonText('Claude Code command')
-					.onClick(() =>
-						this.copy(
-							claudeCodeCommand(this.plugin.mcp.endpoint, this.value.mcpToken),
-							'Command',
-						),
-					),
-			)
-			.addButton((button) =>
-				button
-					.setButtonText('Bridge config')
-					.onClick(() =>
-						this.copy(
-							stdioBridgeConfig(this.plugin.mcp.endpoint, this.value.mcpToken),
-							'Configuration',
-						),
-					),
-			)
-			.addButton((button) =>
-				button
-					.setButtonText('HTTP config')
-					.onClick(() =>
-						this.copy(
-							httpClientConfig(this.plugin.mcp.endpoint, this.value.mcpToken),
-							'Configuration',
-						),
-					),
-			);
-		new Setting(el)
-			.setName('Shared projects')
-			.setDesc(
-				'AI clients only see boards you share, under Boards above or in the AI context panel.',
-			)
-			.addButton((button) =>
-				button
-					.setButtonText('Open AI context panel')
-					.onClick(() => void this.plugin.openAiPanel()),
-			);
+		plugin.register(plugin.mcp.onChange(() => this.refreshDomState()));
 	}
 
 	private get value(): Readonly<NoteShelfSettings> {
 		return this.plugin.settingsStore.value;
 	}
 
-	private save(patch: Partial<NoteShelfSettings>): void {
-		this.plugin.settingsStore.update(patch);
+	override getControlValue(key: string): unknown {
+		const value = this.value[key as SettingsKey];
+		if (key === 'defaultColumns') return formatColumnList(this.value.defaultColumns);
+		return value;
 	}
 
-	private toggle(
-		parent: HTMLElement,
-		name: string,
-		description: string,
-		key: {
-			[K in keyof NoteShelfSettings]: NoteShelfSettings[K] extends boolean ? K : never;
-		}[keyof NoteShelfSettings],
-	): void {
-		new Setting(parent)
-			.setName(name)
-			.setDesc(description)
-			.addToggle((toggle) =>
-				toggle.setValue(this.value[key]).onChange((value) => this.save({ [key]: value })),
-			);
+	override setControlValue(key: string, value: unknown): void {
+		const patch = this.toPatch(key, value);
+		if (patch) this.plugin.settingsStore.update(patch);
 	}
 
-	private renderAppearance(el: HTMLElement): void {
-		new Setting(el).setName('Appearance').setHeading();
-		new Setting(el)
-			.setName('Collection layout')
-			.setDesc('Show collections as cards, or as a simple list.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ grid: 'Cards', list: 'List' })
-					.setValue(this.value.cardLayout)
-					.onChange((value) =>
-						this.save({ cardLayout: value === 'list' ? 'list' : 'grid' }),
-					),
-			);
-		this.toggle(
-			el,
-			'Compact layout',
-			'Tighter spacing and smaller cards for narrow sidebars.',
-			'compactMode',
-		);
-		this.toggle(
-			el,
-			'Show counts',
-			'Show the number of notes on collections and lists.',
-			'showFolderCounts',
-		);
-		this.toggle(
-			el,
-			'Show note previews',
-			'Show a line of text from each note in the list.',
-			'showNotePreviews',
-		);
-		this.toggle(el, 'Show icons', 'Show icons on collections, lists and notes.', 'showIcons');
-		this.toggle(
-			el,
-			'Group notes by date',
-			'Group notes under Today, Yesterday, Previous 7 days and so on when sorted by date.',
-			'groupByDate',
-		);
-		new Setting(el)
-			.setName('Accent color')
-			.setDesc('Use the warm NoteShelf accent, or the accent color of your theme.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ noteshelf: 'NoteShelf yellow', theme: 'Theme accent' })
-					.setValue(this.value.accentSource)
-					.onChange((value) =>
-						this.save({ accentSource: value === 'theme' ? 'theme' : 'noteshelf' }),
-					),
-			);
-		new Setting(el)
-			.setName('Animations')
-			.setDesc('Follow your system setting, or always reduce motion.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ system: 'Follow system', reduced: 'Reduce motion' })
-					.setValue(this.value.motion)
-					.onChange((value) =>
-						this.save({ motion: value === 'reduced' ? 'reduced' : 'system' }),
-					),
-			);
-	}
-
-	private renderNavigation(el: HTMLElement): void {
-		new Setting(el).setName('Navigation').setHeading();
-		new Setting(el)
-			.setName('Default section')
-			.setDesc('What NoteShelf shows when Obsidian starts.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions(DEFAULT_SECTION_LABELS)
-					.setValue(this.value.defaultSection)
-					.onChange((value) => {
-						const section = (
-							Object.keys(DEFAULT_SECTION_LABELS) as DefaultSection[]
-						).find((candidate) => candidate === value);
-						if (section) this.save({ defaultSection: section });
-						this.display();
-					}),
-			);
-
-		if (this.value.defaultSection === 'collection') {
-			const current = this.value.defaultCollection;
-			new Setting(el)
-				.setName('Default collection')
-				.setDesc(
-					current === '' ? 'No collection chosen. All notes is shown instead.' : current,
-				)
-				.addButton((button) =>
-					button.setButtonText('Choose…').onClick(async () => {
-						const folder = await FolderSuggestModal.pick(
-							this.app,
-							this.plugin.vault.getAllFolders(),
-							'Choose the default collection…',
-						);
-						if (folder) {
-							this.save({ defaultCollection: folder.path });
-							this.display();
-						}
-					}),
-				)
-				.addExtraButton((button) =>
-					button
-						.setIcon('x')
-						.setTooltip('Clear')
-						.onClick(() => {
-							this.save({ defaultCollection: '' });
-							this.display();
-						}),
-				);
+	/** Converts a control value into a settings change, or null when it is not valid. */
+	private toPatch(key: string, value: unknown): Partial<NoteShelfSettings> | null {
+		switch (key) {
+			case 'defaultColumns': {
+				const result = typeof value === 'string' ? parseColumnList(value) : null;
+				return result?.ok ? { defaultColumns: result.columns } : null;
+			}
+			case 'statusProperty':
+				return typeof value === 'string' && isValidPropertyName(value)
+					? { statusProperty: value.trim() }
+					: null;
+			case 'defaultCollection':
+				return typeof value === 'string'
+					? { defaultCollection: normalizeFolderPath(value) }
+					: null;
+			case 'mcpPort':
+				return typeof value === 'number' &&
+					Number.isInteger(value) &&
+					value >= MCP_PORT_MIN &&
+					value <= MCP_PORT_MAX
+					? { mcpPort: value }
+					: null;
+			default:
+				return key in this.value ? { [key]: value } : null;
 		}
+	}
 
-		const limitDescription = (value: number): string =>
-			`How many notes Recently edited and Recently created show. Currently ${value}.`;
-		const limit = new Setting(el)
-			.setName('Recent notes limit')
-			.setDesc(limitDescription(this.value.recentLimit));
-		limit.addSlider((slider) =>
-			slider
-				.setLimits(RECENT_LIMIT_MIN, RECENT_LIMIT_MAX, 5)
-				.setValue(this.value.recentLimit)
-				.onChange((value) => {
-					this.save({ recentLimit: value });
-					limit.setDesc(limitDescription(value));
-				}),
-		);
-		new Setting(el).setName('Sort notes by').addDropdown((dropdown) =>
-			dropdown
-				.addOptions(SORT_LABELS)
-				.setValue(this.value.sortOrder)
-				.onChange((value) => {
-					const order = (Object.keys(SORT_LABELS) as SortOrder[]).find(
-						(candidate) => candidate === value,
+	override getSettingDefinitions(): SettingDefinitionItem[] {
+		return [
+			this.appearance(),
+			this.navigation(),
+			this.behavior(),
+			this.search(),
+			this.boards(),
+			this.boardList(),
+			this.ai(),
+			this.maintenance(),
+		];
+	}
+
+	private appearance(): SettingDefinitionItem {
+		return {
+			type: 'group',
+			heading: 'Appearance',
+			items: [
+				{
+					name: 'Collection layout',
+					desc: 'Show collections as cards, or as a simple list.',
+					control: {
+						type: 'dropdown',
+						key: 'cardLayout',
+						options: { grid: 'Cards', list: 'List' },
+					},
+				},
+				toggle(
+					'compactMode',
+					'Compact layout',
+					'Tighter spacing and smaller cards for narrow sidebars.',
+				),
+				toggle(
+					'showFolderCounts',
+					'Show counts',
+					'Show the number of notes on collections and lists.',
+				),
+				toggle(
+					'showNotePreviews',
+					'Show note previews',
+					'Show a line of text from each note in the list.',
+				),
+				toggle('showIcons', 'Show icons', 'Show icons on collections, lists and notes.'),
+				toggle(
+					'groupByDate',
+					'Group notes by date',
+					'Group notes under Today, Yesterday, Previous 7 days and so on when sorted by date.',
+				),
+				{
+					name: 'Accent color',
+					desc: 'Use the warm NoteShelf accent, or the accent color of your theme.',
+					control: {
+						type: 'dropdown',
+						key: 'accentSource',
+						options: { noteshelf: 'NoteShelf yellow', theme: 'Theme accent' },
+					},
+				},
+				{
+					name: 'Animations',
+					desc: 'Follow your system setting, or always reduce motion.',
+					control: {
+						type: 'dropdown',
+						key: 'motion',
+						options: { system: 'Follow system', reduced: 'Reduce motion' },
+					},
+				},
+			],
+		};
+	}
+
+	private navigation(): SettingDefinitionItem {
+		return {
+			type: 'group',
+			heading: 'Navigation',
+			items: [
+				{
+					name: 'Default section',
+					desc: 'What NoteShelf shows when Obsidian starts.',
+					control: {
+						type: 'dropdown',
+						key: 'defaultSection',
+						options: DEFAULT_SECTION_LABELS,
+					},
+				},
+				{
+					name: 'Default collection',
+					desc: 'The collection shown at startup. When empty, All notes is shown.',
+					visible: () => this.value.defaultSection === 'collection',
+					control: {
+						type: 'folder',
+						key: 'defaultCollection',
+						placeholder: 'Choose a folder',
+					},
+				},
+				{
+					name: 'Recent notes limit',
+					desc: 'How many notes Recently edited and Recently created show.',
+					control: {
+						type: 'slider',
+						key: 'recentLimit',
+						min: RECENT_LIMIT_MIN,
+						max: RECENT_LIMIT_MAX,
+						step: 5,
+						displayFormat: (value) => String(value),
+					},
+				},
+				{
+					name: 'Sort notes by',
+					control: { type: 'dropdown', key: 'sortOrder', options: SORT_LABELS },
+				},
+				toggle(
+					'includeSubfolderNotes',
+					'Include notes from subfolders',
+					'When a collection is selected, also list notes stored in its subfolders.',
+				),
+			],
+		};
+	}
+
+	private behavior(): SettingDefinitionItem {
+		return {
+			type: 'group',
+			heading: 'Behavior',
+			items: [
+				{
+					name: 'Open notes in',
+					desc: 'Hold Ctrl (Cmd on macOS) while clicking to always open a new tab.',
+					control: {
+						type: 'dropdown',
+						key: 'openMode',
+						options: { active: 'Current tab', 'new-tab': 'New tab' },
+					},
+				},
+				toggle(
+					'confirmFolderDelete',
+					'Confirm before deleting empty folders',
+					'Folders that contain anything always ask for confirmation.',
+				),
+				toggle(
+					'showPinnedSection',
+					'Show pinned',
+					'Show the Pinned list and keep pinned notes at the top of collections.',
+				),
+				toggle(
+					'showRecentlyEdited',
+					'Show recently edited',
+					'Show the Recently edited list.',
+				),
+				toggle(
+					'showRecentlyCreated',
+					'Show recently created',
+					'Show the Recently created list.',
+				),
+			],
+		};
+	}
+
+	private search(): SettingDefinitionItem {
+		return {
+			type: 'group',
+			heading: 'Search',
+			items: [
+				toggle(
+					'searchContent',
+					'Search note contents',
+					'Match text inside notes as well as titles, tags and folders. Turn off to use less memory in very large vaults.',
+				),
+				{
+					name: 'Default search scope',
+					desc: 'When a collection is selected, search the whole vault or only that collection.',
+					control: {
+						type: 'dropdown',
+						key: 'searchScope',
+						options: { vault: 'All notes', collection: 'Selected collection' },
+					},
+				},
+			],
+		};
+	}
+
+	private boards(): SettingDefinitionItem {
+		return {
+			type: 'group',
+			heading: 'Boards',
+			items: [
+				{
+					name: 'Status property',
+					desc: "Frontmatter property that holds a task's stage. Moving a card changes only this property.",
+					control: {
+						type: 'text',
+						key: 'statusProperty',
+						placeholder: 'status',
+						validate: (value) =>
+							isValidPropertyName(value)
+								? undefined
+								: 'Enter a property name such as status.',
+					},
+				},
+				{
+					name: 'Default stages',
+					desc: 'Stages for new boards, separated by commas. Each board can change its own.',
+					control: {
+						type: 'text',
+						key: 'defaultColumns',
+						validate: (value) => {
+							const result = parseColumnList(value);
+							return result.ok ? undefined : result.reason;
+						},
+					},
+				},
+			],
+		};
+	}
+
+	/** One row per board: AI labels, sharing and a shortcut to open it. Deleting keeps the notes. */
+	private boardList(): SettingDefinitionItem {
+		const paths = Object.keys(this.value.boards).sort((a, b) => a.localeCompare(b));
+		return {
+			type: 'list',
+			id: 'board-list',
+			heading: 'Your boards',
+			emptyState: 'No boards yet. Right-click a collection and choose “Open as board”.',
+			onDelete: (index) => {
+				const path = paths[index];
+				if (path !== undefined) this.plugin.boards.removeBoard(path);
+			},
+			items: paths.map((path): SettingGroupItem => this.boardRow(path)),
+		};
+	}
+
+	private boardRow(path: string): SettingDefinition {
+		const board = this.value.boards[path];
+		return {
+			id: `board:${path}`,
+			name: path,
+			desc: board
+				? `${formatColumnList(board.columns)}${board.shareWithAi ? ' · Shared with AI' : ''}`
+				: '',
+			aliases: ['board', 'kanban', 'project'],
+			render: (setting) => {
+				setting
+					.addText((text) =>
+						text
+							.setPlaceholder('AI labels, e.g. #ai')
+							.setValue(formatLabelList(board?.aiLabels ?? []))
+							.onChange((value) => {
+								const result = parseLabelList(value);
+								if (result.ok) this.plugin.boards.setAiLabels(path, result.labels);
+							}),
+					)
+					.addToggle((control) =>
+						control
+							.setTooltip('Share with AI')
+							.setValue(board?.shareWithAi ?? false)
+							.onChange((value) => this.plugin.boards.setShareWithAi(path, value)),
+					)
+					.addExtraButton((button) =>
+						button
+							.setIcon('kanban')
+							.setTooltip('Open board')
+							.onClick(() => void this.plugin.openBoard(path)),
 					);
-					if (order) this.save({ sortOrder: order });
-				}),
-		);
-		this.toggle(
-			el,
-			'Include notes from subfolders',
-			'When a collection is selected, also list notes stored in its subfolders.',
-			'includeSubfolderNotes',
-		);
+			},
+		};
 	}
 
-	private renderBehavior(el: HTMLElement): void {
-		new Setting(el).setName('Behavior').setHeading();
-		new Setting(el)
-			.setName('Open notes in')
-			.setDesc('Hold Ctrl (Cmd on macOS) while clicking to always open a new tab.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ active: 'Current tab', 'new-tab': 'New tab' })
-					.setValue(this.value.openMode)
-					.onChange((value) =>
-						this.save({ openMode: value === 'new-tab' ? 'new-tab' : 'active' }),
+	private ai(): SettingDefinitionItem {
+		const enabled = (): boolean => Platform.isDesktopApp && this.value.mcpEnabled;
+		return {
+			type: 'group',
+			heading: 'AI access over MCP',
+			items: [
+				{
+					name: 'Desktop only',
+					desc: 'AI access needs the Obsidian desktop app. Boards work on every device.',
+					visible: !Platform.isDesktopApp,
+				},
+				{
+					name: 'Allow AI clients to work with boards',
+					desc: 'Runs a Model Context Protocol server on this computer at 127.0.0.1 (never on the network). MCP clients can then read shared projects and move, create and comment on tasks. They cannot delete notes. Off by default.',
+					aliases: ['mcp', 'ai', 'assistant', 'claude'],
+					visible: Platform.isDesktopApp,
+					control: { type: 'toggle', key: 'mcpEnabled' },
+				},
+				{
+					name: 'Status',
+					visible: enabled,
+					searchable: false,
+					render: (setting) => {
+						const update = (): void => {
+							const status = this.plugin.mcp.status;
+							setting.setDesc(
+								status.state === 'listening'
+									? `Listening on ${this.plugin.mcp.endpoint}${status.clientName ? ` · last client: ${status.clientName}` : ''}`
+									: status.state === 'error'
+										? `Not running: ${status.error ?? 'unknown error'}`
+										: status.state === 'starting'
+											? 'Starting…'
+											: 'Off',
+							);
+						};
+						update();
+						return this.plugin.mcp.onChange(update);
+					},
+				},
+				{
+					name: 'Port',
+					desc: `Local port of the server, between ${MCP_PORT_MIN} and ${MCP_PORT_MAX}.`,
+					visible: enabled,
+					control: {
+						type: 'number',
+						key: 'mcpPort',
+						min: MCP_PORT_MIN,
+						max: MCP_PORT_MAX,
+						step: 1,
+						validate: (value) =>
+							Number.isInteger(value) &&
+							value >= MCP_PORT_MIN &&
+							value <= MCP_PORT_MAX
+								? undefined
+								: `Enter a whole number between ${MCP_PORT_MIN} and ${MCP_PORT_MAX}.`,
+					},
+				},
+				toggleVisible(
+					toggle(
+						'mcpRequireApproval',
+						'Ask before applying AI changes',
+						'Show a confirmation in Obsidian before an AI moves, creates or comments on a task.',
 					),
-			);
-		this.toggle(
-			el,
-			'Confirm before deleting empty folders',
-			'Folders that contain anything always ask for confirmation.',
-			'confirmFolderDelete',
-		);
-		this.toggle(
-			el,
-			'Show pinned',
-			'Show the Pinned list and keep pinned notes at the top of collections.',
-			'showPinnedSection',
-		);
-		this.toggle(
-			el,
-			'Show recently edited',
-			'Show the Recently edited list.',
-			'showRecentlyEdited',
-		);
-		this.toggle(
-			el,
-			'Show recently created',
-			'Show the Recently created list.',
-			'showRecentlyCreated',
-		);
+					enabled,
+				),
+				{
+					name: 'Connect a client',
+					desc: 'Show the setup for Claude Code, for clients that start local servers (through a bridge), and for clients that accept a URL. It contains your access token.',
+					visible: enabled,
+					action: () =>
+						new ClientSetupModal(
+							this.app,
+							this.plugin.mcp.endpoint,
+							this.plugin.mcp.ensureToken(),
+						).open(),
+				},
+				{
+					name: 'Regenerate access token',
+					desc: "Clients must send this vault's token, stored in its plugin data. A new token disconnects every client.",
+					visible: enabled,
+					action: () => void this.regenerateToken(),
+				},
+				{
+					name: 'Shared projects',
+					desc: 'AI clients only see boards you share, under Your boards above or in the AI context panel.',
+					visible: enabled,
+					action: () => void this.plugin.openAiPanel(),
+				},
+			],
+		};
 	}
 
-	private renderSearch(el: HTMLElement): void {
-		new Setting(el).setName('Search').setHeading();
-		this.toggle(
-			el,
-			'Search note contents',
-			'Match text inside notes as well as titles, tags and folders. Turn off to use less memory in very large vaults.',
-			'searchContent',
-		);
-		new Setting(el)
-			.setName('Default search scope')
-			.setDesc(
-				'When a collection is selected, search the whole vault or only that collection.',
-			)
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ vault: 'All notes', collection: 'Selected collection' })
-					.setValue(this.value.searchScope)
-					.onChange((value) =>
-						this.save({ searchScope: value === 'collection' ? 'collection' : 'vault' }),
-					),
-			);
+	private maintenance(): SettingDefinitionItem {
+		return {
+			type: 'group',
+			heading: 'Maintenance',
+			items: [
+				{
+					name: 'Refresh navigation',
+					desc: 'Re-read folders and notes. Useful after large changes made outside Obsidian.',
+					action: () => this.plugin.refresh(),
+				},
+				{
+					name: 'Rebuild search index',
+					desc: 'Clear the search index. Note contents are read again on the next search.',
+					action: () => this.plugin.rebuildSearchIndex(),
+				},
+				{
+					name: 'Reset settings',
+					desc: 'Restore every setting to its default. Pinned notes, collection colors and boards are kept.',
+					action: () => void this.resetSettings(),
+				},
+			],
+		};
 	}
 
-	private renderMaintenance(el: HTMLElement): void {
-		new Setting(el).setName('Maintenance').setHeading();
-		new Setting(el)
-			.setName('Refresh navigation')
-			.setDesc('Re-read folders and notes. Useful after large changes made outside Obsidian.')
-			.addButton((button) =>
-				button.setButtonText('Refresh').onClick(() => this.plugin.refresh()),
-			);
-		new Setting(el)
-			.setName('Rebuild search index')
-			.setDesc('Clear the search index. Note contents are read again on the next search.')
-			.addButton((button) =>
-				button.setButtonText('Rebuild').onClick(() => this.plugin.rebuildSearchIndex()),
-			);
-		new Setting(el)
-			.setName('Reset settings')
-			.setDesc(
-				'Restore every setting to its default. Pinned notes and collection colors are kept.',
-			)
-			.addButton((button) =>
-				markDestructive(button.setButtonText('Reset')).onClick(async () => {
-					const confirmed = await ConfirmModal.open(this.app, {
-						title: 'Reset NoteShelf settings?',
-						message:
-							'All preferences return to their defaults. Pinned notes and collection colors are kept.',
-						confirmText: 'Reset',
-						destructive: true,
-					});
-					if (!confirmed) return;
-					this.plugin.settingsStore.resetPreferences();
-					this.display();
-				}),
-			);
+	private async regenerateToken(): Promise<void> {
+		const confirmed = await ConfirmModal.open(this.app, {
+			title: 'Regenerate the access token?',
+			message: 'Connected AI clients stop working until you give them the new token.',
+			confirmText: 'Regenerate',
+			destructive: true,
+		});
+		if (confirmed) this.plugin.mcp.regenerateToken();
 	}
+
+	private async resetSettings(): Promise<void> {
+		const confirmed = await ConfirmModal.open(this.app, {
+			title: 'Reset NoteShelf settings?',
+			message:
+				'All preferences return to their defaults. Pinned notes, collection colors and boards are kept.',
+			confirmText: 'Reset',
+			destructive: true,
+		});
+		if (!confirmed) return;
+		this.plugin.settingsStore.resetPreferences();
+		this.update();
+	}
+}
+
+function toggleVisible(definition: SettingDefinition, visible: () => boolean): SettingDefinition {
+	return { ...definition, visible };
 }
