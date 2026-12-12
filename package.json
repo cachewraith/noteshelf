@@ -1,6 +1,6 @@
 {
 	"name": "noteshelf",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Apple Notes-inspired collection-card navigation for Obsidian.",
 	"main": "main.js",
 	"type": "module",

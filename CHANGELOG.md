@@ -5,6 +5,19 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.0.1] - 2026-12-12
+
+### Fixed
+
+- Destructive buttons no longer use an Obsidian API newer than the supported minimum version (1.7.2).
+- Collection cards are laid out with CSS grid instead of `display: contents`, and the stylesheet no longer uses `!important` or duplicate fallback declarations.
+- The plugin no longer references Node.js modules in its type imports; the optional MCP server still loads `node:http` only in the desktop app.
+
+### Changed
+
+- Release assets now carry GitHub build provenance attestations. Verify them with `gh attestation verify main.js --repo cachewraith/noteshelf`.
+- The README explains when NoteShelf lists vault files and when it writes to the clipboard.
+
 ## [1.0.0] - 2026-12-12
 
 First public release.
