@@ -2,10 +2,6 @@ import obsidianmd from 'eslint-plugin-obsidianmd';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
-import { fileURLToPath } from 'node:url';
-
-// The folder of this file. import.meta.dirname is untyped outside Node's own typings.
-const rootDir = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig(
 	globalIgnores([
@@ -30,7 +26,6 @@ export default defineConfig(
 				projectService: {
 					allowDefaultProject: ['manifest.json'],
 				},
-				tsconfigRootDir: rootDir,
 				extraFileExtensions: ['.json'],
 			},
 		},
