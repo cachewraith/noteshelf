@@ -1,0 +1,973 @@
+/**
+ * In-memory test double for the parts of the Obsidian API NoteShelf uses.
+ * It mirrors Obsidian's observable behavior (paths, events, view lifecycle)
+ * closely enough for unit and integration tests. It does not replace testing
+ * inside the real application; see docs/manual-qa.md.
+ */
+
+type Callback = (...args: never[]) => unknown;
+
+export interface EventRef {
+	emitter: Events;
+	name: string;
+	callback: Callback;
+}
+
+export class Events {
+	private handlers = new Map<string, Set<Callback>>();
+
+	on(name: string, callback: Callback): EventRef {
+		if (!this.handlers.has(name)) this.handlers.set(name, new Set());
+		this.handlers.get(name)?.add(callback);
+		return { emitter: this, name, callback };
+	}
+
+	off(name: string, callback: Callback): void {
+		this.handlers.get(name)?.delete(callback);
+	}
+
+	offref(ref: EventRef): void {
+		this.off(ref.name, ref.callback);
+	}
+
+	trigger(name: string, ...data: unknown[]): void {
+		for (const handler of [...(this.handlers.get(name) ?? [])]) {
+			(handler as (...args: unknown[]) => unknown)(...data);
+		}
+	}
+
+	listenerCount(name: string): number {
+		return this.handlers.get(name)?.size ?? 0;
+	}
+}
+
+// ---------------------------------------------------------------- Files
+
+export class TAbstractFile {
+	vault!: Vault;
+	path = '';
+	name = '';
+	parent: TFolder | null = null;
+}
+
+export interface FileStats {
+	ctime: number;
+	mtime: number;
+	size: number;
+}
+
+export class TFile extends TAbstractFile {
+	stat: FileStats = { ctime: 0, mtime: 0, size: 0 };
+	get basename(): string {
+		const dot = this.name.lastIndexOf('.');
+		return dot > 0 ? this.name.slice(0, dot) : this.name;
+	}
+	get extension(): string {
+		const dot = this.name.lastIndexOf('.');
+		return dot > 0 ? this.name.slice(dot + 1) : '';
+	}
+}
+
+export class TFolder extends TAbstractFile {
+	children: TAbstractFile[] = [];
+	isRoot(): boolean {
+		return this.path === '/';
+	}
+}
+
+function parentOf(path: string): string {
+	const index = path.lastIndexOf('/');
+	return index === -1 ? '' : path.slice(0, index);
+}
+
+function nameOf(path: string): string {
+	return path.slice(path.lastIndexOf('/') + 1);
+}
+
+export function normalizePath(path: string): string {
+	const cleaned = path
+		.replace(/\\/g, '/')
+		.replace(/\/+/g, '/')
+		.replace(/^\/|\/$/g, '');
+	return cleaned === '' ? '/' : cleaned;
+}
+
+export class Vault extends Events {
+	private readonly root = new TFolder();
+	private readonly items = new Map<string, TAbstractFile>();
+	private readonly contents = new Map<string, string>();
+	private clock = 1_700_000_000_000;
+	readCount = 0;
+
+	constructor() {
+		super();
+		this.root.path = '/';
+		this.root.vault = this;
+	}
+
+	/** Advances the fake clock used for ctime and mtime. */
+	tick(ms = 1000): number {
+		this.clock += ms;
+		return this.clock;
+	}
+
+	getRoot(): TFolder {
+		return this.root;
+	}
+
+	getAbstractFileByPath(path: string): TAbstractFile | null {
+		if (path === '/' || path === '') return this.root;
+		return this.items.get(path) ?? null;
+	}
+
+	getFileByPath(path: string): TFile | null {
+		const item = this.items.get(path);
+		return item instanceof TFile ? item : null;
+	}
+
+	getFolderByPath(path: string): TFolder | null {
+		const item = this.getAbstractFileByPath(path);
+		return item instanceof TFolder ? item : null;
+	}
+
+	getMarkdownFiles(): TFile[] {
+		return [...this.items.values()].filter(
+			(item): item is TFile => item instanceof TFile && item.extension === 'md',
+		);
+	}
+
+	getFiles(): TFile[] {
+		return [...this.items.values()].filter((item): item is TFile => item instanceof TFile);
+	}
+
+	getAllFolders(includeRoot = false): TFolder[] {
+		const folders = [...this.items.values()].filter(
+			(item): item is TFolder => item instanceof TFolder,
+		);
+		return includeRoot ? [this.root, ...folders] : folders;
+	}
+
+	getAllLoadedFiles(): TAbstractFile[] {
+		return [this.root, ...this.items.values()];
+	}
+
+	async cachedRead(file: TFile): Promise<string> {
+		this.readCount += 1;
+		return this.contents.get(file.path) ?? '';
+	}
+
+	async read(file: TFile): Promise<string> {
+		return this.cachedRead(file);
+	}
+
+	/** Test helper: adds a folder (and missing parents) without firing events. */
+	addFolder(path: string): TFolder {
+		const existing = this.getFolderByPath(path);
+		if (existing) return existing;
+		const parentPath = parentOf(path);
+		const parent = parentPath === '' ? this.root : this.addFolder(parentPath);
+		const folder = new TFolder();
+		folder.vault = this;
+		folder.path = path;
+		folder.name = nameOf(path);
+		folder.parent = parent;
+		parent.children.push(folder);
+		this.items.set(path, folder);
+		return folder;
+	}
+
+	/** Test helper: adds a file without firing events. */
+	addFile(path: string, content = '', times: Partial<FileStats> = {}): TFile {
+		const parentPath = parentOf(path);
+		const parent = parentPath === '' ? this.root : this.addFolder(parentPath);
+		const file = new TFile();
+		file.vault = this;
+		file.path = path;
+		file.name = nameOf(path);
+		file.parent = parent;
+		const now = this.tick();
+		file.stat = { ctime: times.ctime ?? now, mtime: times.mtime ?? now, size: content.length };
+		parent.children.push(file);
+		this.items.set(path, file);
+		this.contents.set(path, content);
+		return file;
+	}
+
+	async create(path: string, data: string): Promise<TFile> {
+		if (this.items.has(path)) throw new Error('File already exists.');
+		const parentPath = parentOf(path);
+		if (parentPath !== '' && !this.getFolderByPath(parentPath))
+			throw new Error('Folder does not exist.');
+		const file = this.addFile(path, data);
+		this.trigger('create', file);
+		return file;
+	}
+
+	async createFolder(path: string): Promise<TFolder> {
+		if (this.items.has(path)) throw new Error('Folder already exists.');
+		const missing: string[] = [];
+		for (
+			let current = path;
+			current !== '' && !this.items.has(current);
+			current = parentOf(current)
+		) {
+			missing.unshift(current);
+		}
+		let folder = this.root;
+		for (const folderPath of missing) {
+			folder = this.addFolder(folderPath);
+			this.trigger('create', folder);
+		}
+		return folder;
+	}
+
+	async modify(file: TFile, data: string): Promise<void> {
+		this.contents.set(file.path, data);
+		file.stat = { ...file.stat, mtime: this.tick(), size: data.length };
+		this.trigger('modify', file);
+	}
+
+	/** Moves an item and its descendants, firing rename for each like Obsidian does. */
+	async rename(item: TAbstractFile, newPath: string): Promise<void> {
+		if (this.items.has(newPath)) throw new Error('Destination already exists.');
+		const newParentPath = parentOf(newPath);
+		const newParent = newParentPath === '' ? this.root : this.getFolderByPath(newParentPath);
+		if (!newParent) throw new Error('Destination folder does not exist.');
+
+		const oldPath = item.path;
+		const moved: [TAbstractFile, string][] = [];
+		const relocate = (current: TAbstractFile, path: string): void => {
+			moved.push([current, current.path]);
+			this.items.delete(current.path);
+			const content = this.contents.get(current.path);
+			this.contents.delete(current.path);
+			current.path = path;
+			current.name = nameOf(path);
+			this.items.set(path, current);
+			if (content !== undefined) this.contents.set(path, content);
+			if (current instanceof TFolder) {
+				for (const child of current.children) relocate(child, `${path}/${child.name}`);
+			}
+		};
+
+		item.parent?.children.splice(item.parent.children.indexOf(item), 1);
+		relocate(item, newPath);
+		item.parent = newParent;
+		newParent.children.push(item);
+		void oldPath;
+		for (const [current, previousPath] of moved) this.trigger('rename', current, previousPath);
+	}
+
+	/** Removes an item and its descendants, firing delete for each (deepest first). */
+	async delete(item: TAbstractFile): Promise<void> {
+		const removed: TAbstractFile[] = [];
+		const collect = (current: TAbstractFile): void => {
+			if (current instanceof TFolder) current.children.forEach(collect);
+			removed.push(current);
+		};
+		collect(item);
+		item.parent?.children.splice(item.parent.children.indexOf(item), 1);
+		for (const current of removed) {
+			this.items.delete(current.path);
+			this.contents.delete(current.path);
+		}
+		for (const current of removed) this.trigger('delete', current);
+	}
+
+	static recurseChildren(root: TFolder, cb: (file: TAbstractFile) => unknown): void {
+		cb(root);
+		for (const child of root.children) {
+			if (child instanceof TFolder) Vault.recurseChildren(child, cb);
+			else cb(child);
+		}
+	}
+}
+
+// ---------------------------------------------------------------- Metadata
+
+export interface CachedMetadata {
+	tags?: { tag: string }[];
+	frontmatter?: Record<string, unknown>;
+	embeds?: { link: string }[];
+}
+
+export class MetadataCache extends Events {
+	private readonly caches = new Map<string, CachedMetadata>();
+
+	getFileCache(file: TFile): CachedMetadata | null {
+		return this.caches.get(file.path) ?? null;
+	}
+
+	/** Test helper: stores metadata and fires "changed" like Obsidian after parsing. */
+	setCache(file: TFile, cache: CachedMetadata, content = ''): void {
+		this.caches.set(file.path, cache);
+		this.trigger('changed', file, content, cache);
+	}
+
+	setCacheSilently(path: string, cache: CachedMetadata): void {
+		this.caches.set(path, cache);
+	}
+}
+
+export function getAllTags(cache: CachedMetadata): string[] | null {
+	const tags = (cache.tags ?? []).map((entry) => entry.tag);
+	const fm = cache.frontmatter?.tags;
+	const fmTags = Array.isArray(fm) ? fm : typeof fm === 'string' ? fm.split(/[,\s]+/) : [];
+	for (const tag of fmTags)
+		if (typeof tag === 'string' && tag) tags.push(tag.startsWith('#') ? tag : `#${tag}`);
+	return tags.length > 0 ? tags : null;
+}
+
+// ---------------------------------------------------------------- Components
+
+export class Component {
+	private cleanups: (() => void)[] = [];
+	private loaded = false;
+
+	load(): void {
+		this.loaded = true;
+		this.onload();
+	}
+
+	onload(): void {}
+
+	unload(): void {
+		this.loaded = false;
+		while (this.cleanups.length > 0) this.cleanups.pop()?.();
+		this.onunload();
+	}
+
+	onunload(): void {}
+
+	get isLoaded(): boolean {
+		return this.loaded;
+	}
+
+	register(cb: () => unknown): void {
+		this.cleanups.push(() => void cb());
+	}
+
+	registerEvent(ref: EventRef): void {
+		this.register(() => ref.emitter.offref(ref));
+	}
+
+	registerDomEvent<E extends Event>(
+		el: EventTarget,
+		type: string,
+		callback: (event: E) => unknown,
+	): void {
+		const listener = callback as unknown as EventListener;
+		el.addEventListener(type, listener);
+		this.register(() => el.removeEventListener(type, listener));
+	}
+
+	registerInterval(id: number): number {
+		this.register(() => window.clearInterval(id));
+		return id;
+	}
+
+	get cleanupCount(): number {
+		return this.cleanups.length;
+	}
+}
+
+export class Scope {
+	readonly keys: { modifiers: string[]; key: string; func: () => unknown }[] = [];
+	constructor(public parent?: Scope) {}
+	register(modifiers: string[], key: string, func: () => unknown): void {
+		this.keys.push({ modifiers, key, func });
+	}
+}
+
+// ---------------------------------------------------------------- Workspace
+
+export type PaneType = 'tab' | 'split' | 'window';
+
+export abstract class View extends Component {
+	app: App;
+	containerEl: HTMLElement;
+	scope: Scope | null = null;
+	navigation = true;
+
+	constructor(public leaf: WorkspaceLeaf) {
+		super();
+		this.app = leaf.app;
+		this.containerEl = createDiv({ cls: 'workspace-leaf-content' });
+	}
+
+	abstract getViewType(): string;
+	abstract getDisplayText(): string;
+	getIcon(): string {
+		return '';
+	}
+	async onOpen(): Promise<void> {}
+	async onClose(): Promise<void> {}
+}
+
+export abstract class ItemView extends View {
+	contentEl: HTMLElement;
+	constructor(leaf: WorkspaceLeaf) {
+		super(leaf);
+		this.containerEl.createDiv({ cls: 'view-header' });
+		this.contentEl = this.containerEl.createDiv({ cls: 'view-content' });
+	}
+}
+
+class EmptyView extends View {
+	getViewType(): string {
+		return 'empty';
+	}
+	getDisplayText(): string {
+		return 'New tab';
+	}
+}
+
+export class WorkspaceLeaf {
+	view: View;
+	readonly openedFiles: TFile[] = [];
+
+	constructor(
+		public app: App,
+		public side: 'left' | 'right' | 'main',
+	) {
+		this.view = new EmptyView(this);
+	}
+
+	async setViewState(state: { type: string; active?: boolean }): Promise<void> {
+		const factory = this.app.viewRegistry.get(state.type);
+		if (!factory) throw new Error(`Unknown view type ${state.type}`);
+		await this.view.onClose();
+		this.view.unload();
+		this.view = factory(this);
+		document.body.appendChild(this.view.containerEl);
+		this.view.load();
+		await this.view.onOpen();
+	}
+
+	async openFile(file: TFile): Promise<void> {
+		this.openedFiles.push(file);
+		this.app.workspace.activeFile = file;
+		this.app.workspace.trigger('file-open', file);
+	}
+
+	async detach(): Promise<void> {
+		await this.view.onClose();
+		this.view.unload();
+		this.view.containerEl.remove();
+		this.app.workspace.removeLeaf(this);
+	}
+}
+
+export class Workspace extends Events {
+	leaves: WorkspaceLeaf[] = [];
+	revealed: WorkspaceLeaf[] = [];
+	activeFile: TFile | null = null;
+	layoutReady = false;
+	leftSplit = { collapsed: false, collapse: (): void => void (this.leftSplit.collapsed = true) };
+	private readyCallbacks: (() => void)[] = [];
+	private mainLeaf: WorkspaceLeaf;
+
+	constructor(private readonly app: App) {
+		super();
+		this.mainLeaf = new WorkspaceLeaf(app, 'main');
+		this.leaves.push(this.mainLeaf);
+	}
+
+	onLayoutReady(callback: () => void): void {
+		if (this.layoutReady) callback();
+		else this.readyCallbacks.push(callback);
+	}
+
+	/** Test helper: simulates Obsidian finishing startup. */
+	triggerLayoutReady(): void {
+		this.layoutReady = true;
+		const callbacks = this.readyCallbacks;
+		this.readyCallbacks = [];
+		callbacks.forEach((cb) => cb());
+	}
+
+	getLeavesOfType(type: string): WorkspaceLeaf[] {
+		return this.leaves.filter((leaf) => leaf.view.getViewType() === type);
+	}
+
+	getLeftLeaf(_split: boolean): WorkspaceLeaf {
+		const leaf = new WorkspaceLeaf(this.app, 'left');
+		this.leaves.push(leaf);
+		return leaf;
+	}
+
+	getLeaf(newLeaf?: PaneType | boolean): WorkspaceLeaf {
+		if (!newLeaf) return this.mainLeaf;
+		const leaf = new WorkspaceLeaf(this.app, 'main');
+		this.leaves.push(leaf);
+		return leaf;
+	}
+
+	async revealLeaf(leaf: WorkspaceLeaf): Promise<void> {
+		this.revealed.push(leaf);
+	}
+
+	getActiveFile(): TFile | null {
+		return this.activeFile;
+	}
+
+	removeLeaf(leaf: WorkspaceLeaf): void {
+		this.leaves = this.leaves.filter((candidate) => candidate !== leaf);
+	}
+}
+
+export class FileManager {
+	/** Simulates the user's answer to Obsidian's delete confirmation. */
+	confirmDeletion = true;
+
+	constructor(private readonly vault: Vault) {}
+
+	getNewFileParent(_sourcePath: string): TFolder {
+		return this.vault.getRoot();
+	}
+
+	async renameFile(file: TAbstractFile, newPath: string): Promise<void> {
+		await this.vault.rename(file, newPath);
+	}
+
+	async trashFile(file: TAbstractFile): Promise<boolean> {
+		await this.vault.delete(file);
+		return true;
+	}
+
+	async promptForDeletion(file: TAbstractFile): Promise<boolean> {
+		if (!this.confirmDeletion) return false;
+		await this.vault.delete(file);
+		return true;
+	}
+}
+
+export class App {
+	vault = new Vault();
+	metadataCache = new MetadataCache();
+	fileManager = new FileManager(this.vault);
+	workspace: Workspace;
+	scope = new Scope();
+	viewRegistry = new Map<string, (leaf: WorkspaceLeaf) => View>();
+	commands = new Map<string, Command>();
+	settingTabs: PluginSettingTab[] = [];
+
+	constructor() {
+		this.workspace = new Workspace(this);
+	}
+}
+
+// ---------------------------------------------------------------- Plugin
+
+export interface PluginManifest {
+	id: string;
+	name: string;
+	version: string;
+	minAppVersion: string;
+	description: string;
+	author: string;
+	isDesktopOnly?: boolean;
+}
+
+export interface Command {
+	id: string;
+	name: string;
+	callback?: () => unknown;
+	checkCallback?: (checking: boolean) => boolean | void;
+}
+
+export abstract class Plugin extends Component {
+	/** Raw value returned by loadData, for tests. */
+	storedData: unknown = null;
+	saveCount = 0;
+	ribbonIcons: { icon: string; title: string; callback: () => unknown }[] = [];
+
+	constructor(
+		public app: App,
+		public manifest: PluginManifest,
+	) {
+		super();
+	}
+
+	async loadData(): Promise<unknown> {
+		return this.storedData === null ? null : JSON.parse(JSON.stringify(this.storedData));
+	}
+
+	async saveData(data: unknown): Promise<void> {
+		this.saveCount += 1;
+		this.storedData = JSON.parse(JSON.stringify(data));
+	}
+
+	registerView(type: string, factory: (leaf: WorkspaceLeaf) => View): void {
+		this.app.viewRegistry.set(type, factory);
+		this.register(() => this.app.viewRegistry.delete(type));
+	}
+
+	addRibbonIcon(icon: string, title: string, callback: () => unknown): HTMLElement {
+		this.ribbonIcons.push({ icon, title, callback });
+		return createDiv();
+	}
+
+	addCommand(command: Command): Command {
+		this.app.commands.set(command.id, command);
+		return command;
+	}
+
+	addSettingTab(tab: PluginSettingTab): void {
+		this.app.settingTabs.push(tab);
+	}
+
+	onUserEnable(): void {}
+	async onExternalSettingsChange(): Promise<void> {}
+}
+
+// ---------------------------------------------------------------- UI
+
+export class Notice {
+	static messages: string[] = [];
+	constructor(
+		public message: string,
+		_timeout?: number,
+	) {
+		Notice.messages.push(message);
+	}
+	hide(): void {}
+}
+
+export class MenuItem {
+	title = '';
+	icon = '';
+	checked: boolean | null = null;
+	warning = false;
+	callback: (() => unknown) | null = null;
+	setTitle(title: string): this {
+		this.title = title;
+		return this;
+	}
+	setIcon(icon: string): this {
+		this.icon = icon;
+		return this;
+	}
+	setChecked(checked: boolean | null): this {
+		this.checked = checked;
+		return this;
+	}
+	setWarning(warning: boolean): this {
+		this.warning = warning;
+		return this;
+	}
+	setSection(_section: string): this {
+		return this;
+	}
+	onClick(callback: () => unknown): this {
+		this.callback = callback;
+		return this;
+	}
+}
+
+export class Menu {
+	static last: Menu | null = null;
+	items: (MenuItem | 'separator')[] = [];
+
+	addItem(cb: (item: MenuItem) => unknown): this {
+		const item = new MenuItem();
+		cb(item);
+		this.items.push(item);
+		return this;
+	}
+	addSeparator(): this {
+		this.items.push('separator');
+		return this;
+	}
+	showAtMouseEvent(_event: MouseEvent): this {
+		Menu.last = this;
+		return this;
+	}
+	showAtPosition(_position: { x: number; y: number }): this {
+		Menu.last = this;
+		return this;
+	}
+	hide(): this {
+		return this;
+	}
+	/** Test helper: finds an item by title and runs it. */
+	click(title: string): unknown {
+		const item = this.items.find(
+			(candidate) => candidate !== 'separator' && candidate.title === title,
+		);
+		if (!item || item === 'separator') throw new Error(`No menu item "${title}"`);
+		return item.callback?.();
+	}
+	titles(): string[] {
+		return this.items.flatMap((item) => (item === 'separator' ? [] : [item.title]));
+	}
+}
+
+export class Modal {
+	static openModals: Modal[] = [];
+	containerEl = createDiv({ cls: 'modal-container' });
+	modalEl = this.containerEl.createDiv({ cls: 'modal' });
+	titleEl = this.modalEl.createDiv({ cls: 'modal-title' });
+	contentEl = this.modalEl.createDiv({ cls: 'modal-content' });
+	scope = new Scope();
+
+	constructor(public app: App) {}
+
+	static closeAll(): void {
+		for (const modal of [...Modal.openModals]) modal.close();
+	}
+
+	/** Test helper: the most recently opened modal of a plugin modal class. */
+	static latest<T>(type: abstract new (...args: never[]) => T): T {
+		const modal = [...Modal.openModals]
+			.reverse()
+			.find((candidate) => candidate instanceof type);
+		if (!modal) throw new Error(`No open ${type.name}`);
+		return modal as unknown as T;
+	}
+
+	open(): void {
+		Modal.openModals.push(this);
+		document.body.appendChild(this.containerEl);
+		this.onOpen();
+	}
+
+	close(): void {
+		const index = Modal.openModals.indexOf(this);
+		if (index === -1) return;
+		Modal.openModals.splice(index, 1);
+		this.containerEl.remove();
+		this.onClose();
+	}
+
+	onOpen(): void {}
+	onClose(): void {}
+}
+
+export abstract class FuzzySuggestModal<T> extends Modal {
+	placeholder = '';
+	setPlaceholder(placeholder: string): void {
+		this.placeholder = placeholder;
+	}
+	abstract getItems(): T[];
+	abstract getItemText(item: T): string;
+	abstract onChooseItem(item: T, evt: MouseEvent | KeyboardEvent): void;
+
+	/** Test helper: mimics Obsidian, which closes the modal before calling onChooseItem. */
+	choose(item: T): void {
+		this.close();
+		this.onChooseItem(item, new MouseEvent('click'));
+	}
+}
+
+abstract class ValueComponent<T> {
+	protected changeHandler: ((value: T) => unknown) | null = null;
+	disabled = false;
+	onChange(cb: (value: T) => unknown): this {
+		this.changeHandler = cb;
+		return this;
+	}
+	setDisabled(disabled: boolean): this {
+		this.disabled = disabled;
+		return this;
+	}
+}
+
+export class TextComponent extends ValueComponent<string> {
+	inputEl: HTMLInputElement;
+	constructor(containerEl: HTMLElement) {
+		super();
+		this.inputEl = containerEl.createEl('input', { type: 'text' });
+		this.inputEl.addEventListener('input', () => this.changeHandler?.(this.inputEl.value));
+	}
+	setValue(value: string): this {
+		this.inputEl.value = value;
+		return this;
+	}
+	getValue(): string {
+		return this.inputEl.value;
+	}
+	setPlaceholder(placeholder: string): this {
+		this.inputEl.placeholder = placeholder;
+		return this;
+	}
+}
+
+export class SearchComponent extends TextComponent {
+	clearButtonEl: HTMLElement;
+	containerEl: HTMLElement;
+	constructor(parent: HTMLElement) {
+		const container = parent.createDiv({ cls: 'search-input-container' });
+		super(container);
+		this.containerEl = container;
+		this.inputEl.type = 'search';
+		this.clearButtonEl = container.createDiv({ cls: 'search-input-clear-button' });
+		this.clearButtonEl.addEventListener('click', () => {
+			this.setValue('');
+			this.changeHandler?.('');
+		});
+	}
+}
+
+export class ToggleComponent extends ValueComponent<boolean> {
+	value = false;
+	toggleEl = createDiv({ cls: 'checkbox-container' });
+	setValue(value: boolean): this {
+		this.value = value;
+		return this;
+	}
+	getValue(): boolean {
+		return this.value;
+	}
+	/** Test helper. */
+	toggle(): void {
+		this.value = !this.value;
+		this.changeHandler?.(this.value);
+	}
+}
+
+export class DropdownComponent extends ValueComponent<string> {
+	selectEl = createEl('select');
+	options: Record<string, string> = {};
+	addOptions(options: Record<string, string>): this {
+		Object.assign(this.options, options);
+		return this;
+	}
+	setValue(value: string): this {
+		this.selectEl.value = value;
+		(this as { current?: string }).current = value;
+		return this;
+	}
+	getValue(): string {
+		return (this as { current?: string }).current ?? '';
+	}
+	/** Test helper. */
+	select(value: string): void {
+		this.setValue(value);
+		this.changeHandler?.(value);
+	}
+}
+
+export class SliderComponent extends ValueComponent<number> {
+	value = 0;
+	setLimits(_min: number, _max: number, _step: number): this {
+		return this;
+	}
+	setValue(value: number): this {
+		this.value = value;
+		return this;
+	}
+	getValue(): number {
+		return this.value;
+	}
+}
+
+export class ButtonComponent {
+	buttonEl = createEl('button');
+	private handler: (() => unknown) | null = null;
+	constructor(containerEl?: HTMLElement) {
+		containerEl?.appendChild(this.buttonEl);
+		this.buttonEl.addEventListener('click', () => void this.handler?.());
+	}
+	setButtonText(text: string): this {
+		this.buttonEl.textContent = text;
+		return this;
+	}
+	setCta(): this {
+		this.buttonEl.classList.add('mod-cta');
+		return this;
+	}
+	setWarning(): this {
+		this.buttonEl.classList.add('mod-warning');
+		return this;
+	}
+	setIcon(_icon: string): this {
+		return this;
+	}
+	setTooltip(_tooltip: string): this {
+		return this;
+	}
+	onClick(cb: () => unknown): this {
+		this.handler = cb;
+		return this;
+	}
+}
+
+export class ExtraButtonComponent extends ButtonComponent {}
+
+export class Setting {
+	static all: Setting[] = [];
+	settingEl: HTMLElement;
+	nameEl: HTMLElement;
+	descEl: HTMLElement;
+	controlEl: HTMLElement;
+	components: unknown[] = [];
+	isHeading = false;
+
+	constructor(containerEl: HTMLElement) {
+		this.settingEl = containerEl.createDiv({ cls: 'setting-item' });
+		this.nameEl = this.settingEl.createDiv({ cls: 'setting-item-name' });
+		this.descEl = this.settingEl.createDiv({ cls: 'setting-item-description' });
+		this.controlEl = this.settingEl.createDiv({ cls: 'setting-item-control' });
+		Setting.all.push(this);
+	}
+
+	setName(name: string): this {
+		this.nameEl.textContent = name;
+		return this;
+	}
+	setDesc(desc: string): this {
+		this.descEl.textContent = desc;
+		return this;
+	}
+	setHeading(): this {
+		this.isHeading = true;
+		return this;
+	}
+	private add<T>(component: T, cb: (component: T) => unknown): this {
+		this.components.push(component);
+		cb(component);
+		return this;
+	}
+	addText(cb: (component: TextComponent) => unknown): this {
+		return this.add(new TextComponent(this.controlEl), cb);
+	}
+	addToggle(cb: (component: ToggleComponent) => unknown): this {
+		return this.add(new ToggleComponent(), cb);
+	}
+	addDropdown(cb: (component: DropdownComponent) => unknown): this {
+		return this.add(new DropdownComponent(), cb);
+	}
+	addSlider(cb: (component: SliderComponent) => unknown): this {
+		return this.add(new SliderComponent(), cb);
+	}
+	addButton(cb: (component: ButtonComponent) => unknown): this {
+		return this.add(new ButtonComponent(this.controlEl), cb);
+	}
+	addExtraButton(cb: (component: ExtraButtonComponent) => unknown): this {
+		return this.add(new ExtraButtonComponent(this.controlEl), cb);
+	}
+}
+
+export class PluginSettingTab {
+	containerEl = createDiv();
+	constructor(
+		public app: App,
+		public plugin: Plugin,
+	) {}
+	display(): void {}
+	hide(): void {}
+}
+
+export const Platform = { isMobile: false, isPhone: false, isDesktop: true, isDesktopApp: true };
+
+export function setIcon(el: HTMLElement, icon: string): void {
+	el.setAttribute('data-icon', icon);
+}
+
+export const Keymap = {
+	isModEvent(event?: MouseEvent | KeyboardEvent | null): PaneType | boolean {
+		if (!event) return false;
+		return event.ctrlKey || event.metaKey ? 'tab' : false;
+	},
+};

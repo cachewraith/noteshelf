@@ -1,0 +1,61 @@
+# Community directory submission
+
+Obsidian now accepts plugins through the Community directory at
+<https://community.obsidian.md>. Submissions are no longer made by opening a
+pull request against `obsidianmd/obsidian-releases`. These steps follow the
+official guide: <https://docs.obsidian.md/Plugins/Releasing/Submit+your+plugin>.
+
+## Pre-submission checklist
+
+Repository contents (checked by `npm run validate`):
+
+- [x] `README.md`, `LICENSE` (MIT) and `manifest.json` at the repository root.
+- [x] `manifest.json` id `noteshelf`: lowercase, does not contain "obsidian", does not end with "plugin".
+- [x] The id was not in use in the published plugin list when this repository was prepared. Check again right before submitting.
+- [x] Name `NoteShelf`: no "Obsidian" and no "Plugin".
+- [x] Description under 250 characters, ends with a period, no emoji, does not start with "This plugin".
+- [x] `minAppVersion` `1.7.2` matches the newest API NoteShelf uses (`Workspace.revealLeaf` returning a promise, `Plugin.onUserEnable`).
+- [x] `versions.json` maps `1.0.0` to `1.7.2`.
+- [x] `isDesktopOnly` is `false`, and the build check confirms that no Node.js or Electron modules are bundled.
+- [x] No `fundingUrl`, because donations are not set up.
+
+Policy checks:
+
+- [x] No network requests, telemetry, ads, accounts or payments.
+- [x] No obfuscated code; the source is in `src/`.
+- [x] No `innerHTML`, `outerHTML` or `insertAdjacentHTML`.
+- [x] No default hotkeys; command ids do not repeat the plugin id.
+- [x] Uses `this.app`, `registerEvent`, `registerDomEvent`; leaves are not detached on unload.
+- [x] Uses `Vault`/`FileManager` APIs (`renameFile`, `trashFile`, `promptForDeletion`) rather than the adapter.
+- [x] Settings use `setHeading()` and sentence case, without "settings" in headings.
+- [x] ESLint passes with `eslint-plugin-obsidianmd` recommended rules.
+- [x] No sample-plugin code or placeholder class names remain.
+
+## Steps
+
+1. **Publish the repository** on GitHub (public), with `main` as the default branch.
+2. **Set the release date** in `CHANGELOG.md` for `1.0.0` and commit.
+3. **Tag the release.** The tag must be exactly the manifest version, with no `v`:
+
+   ```bash
+   git tag 1.0.0
+   git push origin main --tags
+   ```
+
+   The Release workflow validates the tag, runs every check, builds, and
+   publishes a GitHub release with `main.js`, `manifest.json` and `styles.css`.
+   Check that the three files are attached to the release.
+
+4. **Sign in** at <https://community.obsidian.md> with your Obsidian account and
+   link your GitHub account to your profile.
+5. **Add the plugin** to the directory and select this repository. The
+   directory reads `manifest.json` from the head of the default branch, so it
+   must match the release.
+6. **Review the automated feedback.** If anything needs to change, fix it,
+   bump the version (`npm version patch`), push, and let the workflow publish a
+   new release.
+7. After the plugin is published, announce it in the forum's Share & showcase
+   category if you like.
+
+Do not submit before the GitHub release exists; Obsidian installs the files
+from the release whose tag matches the manifest version.

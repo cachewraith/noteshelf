@@ -1,0 +1,65 @@
+name: Release
+
+# Runs when a version tag such as 1.0.0 is pushed. Tags must match manifest.json
+# exactly and must not start with "v".
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate version and tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: npm run validate
+
+      - name: Type check, lint and test
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run format:check
+          npm test
+
+      - name: Build production assets
+        run: npm run build
+
+      - name: Verify build output
+        run: node scripts/verify-build.mjs | tee build-report.txt
+
+      - name: Ensure the build did not change tracked files
+        run: git diff --exit-code
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/release-notes.mjs "$TAG" > notes.md
+          {
+            echo
+            echo '### Checksums'
+            echo
+            echo '```'
+            grep sha256 build-report.txt
+            echo '```'
+          } >> notes.md
+          gh release create "$TAG" main.js manifest.json styles.css \
+            --title "$TAG" \
+            --notes-file notes.md \
+            --verify-tag

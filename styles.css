@@ -1,0 +1,1109 @@
+/*
+ * NoteShelf
+ *
+ * Every selector is scoped under a `noteshelf-` class, so nothing here affects
+ * Obsidian or other plugins. Colors come from the active theme's variables,
+ * with fallbacks for themes that do not define them.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Design tokens                                                       */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-view,
+.noteshelf-modal {
+	--ns-space-1: 4px;
+	--ns-space-2: 8px;
+	--ns-space-3: 12px;
+	--ns-space-4: 16px;
+
+	--ns-radius-card: var(--radius-l, 12px);
+	--ns-radius-row: var(--radius-m, 8px);
+	--ns-radius-pill: 999px;
+
+	--ns-font-title: var(--font-ui-medium, 15px);
+	--ns-font-body: var(--font-ui-small, 13px);
+	--ns-font-meta: var(--font-ui-smaller, 12px);
+	--ns-font-caption: 11px;
+
+	--ns-text: var(--text-normal);
+	--ns-text-muted: var(--text-muted);
+	--ns-text-faint: var(--text-faint);
+	--ns-separator: var(--background-modifier-border);
+	--ns-hover: var(--background-modifier-hover);
+	--ns-active-hover: var(--background-modifier-active-hover, var(--background-modifier-hover));
+
+	--ns-duration: 140ms;
+	--ns-duration-slow: 200ms;
+	--ns-ease: cubic-bezier(0.2, 0, 0, 1);
+	--ns-enter-animation: noteshelf-enter;
+
+	/* Light mode: warm yellow accent on a soft gray sidebar with white cards. */
+	--ns-accent: #d9a400;
+	--ns-accent-soft: rgba(242, 186, 0, 0.18);
+	--ns-accent-strong: rgba(242, 186, 0, 0.42);
+	--ns-highlight: rgba(255, 204, 0, 0.42);
+	--ns-bg: var(--background-secondary);
+	--ns-card-bg: var(--background-primary);
+	--ns-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.05);
+	--ns-card-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.07);
+	--ns-field-bg: rgba(0, 0, 0, 0.05);
+	--ns-focus-ring: 0 0 0 2px var(--ns-accent-strong);
+}
+
+/* Dark mode: deep neutrals, cards slightly lifted from the sidebar, brighter accent. */
+.theme-dark .noteshelf-view,
+.theme-dark .noteshelf-modal {
+	--ns-accent: #ffd426;
+	--ns-accent-soft: rgba(255, 212, 38, 0.14);
+	--ns-accent-strong: rgba(255, 212, 38, 0.4);
+	--ns-highlight: rgba(255, 212, 38, 0.45);
+	--ns-card-bg: rgba(255, 255, 255, 0.055);
+	--ns-card-bg: color-mix(in srgb, var(--background-secondary), #ffffff 5.5%);
+	--ns-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+	--ns-card-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 8px rgba(0, 0, 0, 0.35);
+	--ns-field-bg: rgba(255, 255, 255, 0.07);
+}
+
+/* Optional: follow the theme's accent instead of the NoteShelf yellow. */
+.noteshelf-view.noteshelf-accent-theme {
+	--ns-accent: var(--interactive-accent);
+	--ns-accent-soft: var(--background-modifier-active-hover);
+	--ns-accent-soft: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+	--ns-accent-strong: color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+	--ns-highlight: color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+}
+
+/* Motion is turned off by the OS preference or the plugin setting. */
+@media (prefers-reduced-motion: reduce) {
+	.noteshelf-view,
+	.noteshelf-modal {
+		--ns-duration: 0ms;
+		--ns-duration-slow: 0ms;
+		--ns-enter-animation: none;
+	}
+}
+
+.noteshelf-view.noteshelf-reduce-motion {
+	--ns-duration: 0ms;
+	--ns-duration-slow: 0ms;
+	--ns-enter-animation: none;
+}
+
+/* Per-collection accent colors, mapped to theme palette variables. */
+.noteshelf-accent-default {
+	--ns-card-accent: var(--ns-accent);
+}
+.noteshelf-accent-yellow {
+	--ns-card-accent: var(--color-yellow, #e0ac00);
+}
+.noteshelf-accent-orange {
+	--ns-card-accent: var(--color-orange, #ec7500);
+}
+.noteshelf-accent-red {
+	--ns-card-accent: var(--color-red, #e93147);
+}
+.noteshelf-accent-pink {
+	--ns-card-accent: var(--color-pink, #d53984);
+}
+.noteshelf-accent-purple {
+	--ns-card-accent: var(--color-purple, #7852ee);
+}
+.noteshelf-accent-blue {
+	--ns-card-accent: var(--color-blue, #086ddd);
+}
+.noteshelf-accent-cyan {
+	--ns-card-accent: var(--color-cyan, #00bfbc);
+}
+.noteshelf-accent-green {
+	--ns-card-accent: var(--color-green, #08b94e);
+}
+.noteshelf-accent-gray {
+	--ns-card-accent: var(--text-muted);
+}
+
+@keyframes noteshelf-enter {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.noteshelf-hidden {
+	display: none !important;
+}
+
+.noteshelf-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* View shell                                                          */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-view.view-content {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	overflow: hidden;
+	background-color: var(--ns-bg);
+	color: var(--ns-text);
+	container-type: inline-size;
+	container-name: noteshelf;
+}
+
+.noteshelf-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	padding: 0 var(--ns-space-2) var(--ns-space-4);
+	scroll-behavior: smooth;
+	overscroll-behavior: contain;
+}
+
+.noteshelf-reduce-motion .noteshelf-scroll {
+	scroll-behavior: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.noteshelf-scroll {
+		scroll-behavior: auto;
+	}
+}
+
+/* Header ------------------------------------------------------------ */
+
+.noteshelf-header {
+	display: flex;
+	align-items: center;
+	gap: var(--ns-space-2);
+	padding: var(--ns-space-3) var(--ns-space-3) var(--ns-space-2) var(--ns-space-4);
+}
+
+.noteshelf-header-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--ns-font-title);
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+
+.noteshelf-header-actions,
+.noteshelf-section-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: 0 0 auto;
+}
+
+.noteshelf-icon-button.clickable-icon {
+	padding: var(--ns-space-1);
+	border-radius: var(--radius-s, 6px);
+	color: var(--ns-text-muted);
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		color var(--ns-duration) var(--ns-ease),
+		transform var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-icon-button.clickable-icon:hover {
+	color: var(--ns-text);
+}
+
+.noteshelf-icon-button.clickable-icon:active {
+	transform: scale(0.92);
+}
+
+.noteshelf-icon-button .svg-icon {
+	width: 16px;
+	height: 16px;
+}
+
+/* Search ------------------------------------------------------------ */
+
+.noteshelf-search {
+	padding: 0 var(--ns-space-3) var(--ns-space-2);
+}
+
+.noteshelf-search .search-input-container {
+	width: 100%;
+	margin: 0;
+}
+
+.noteshelf-search .search-input-container input.noteshelf-search-input {
+	height: 30px;
+	border: none;
+	border-radius: var(--ns-radius-row);
+	background-color: var(--ns-field-bg);
+	box-shadow: none;
+	font-size: var(--ns-font-body);
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		box-shadow var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-search .search-input-container input.noteshelf-search-input:focus {
+	background-color: var(--background-primary);
+	box-shadow: var(--ns-focus-ring);
+}
+
+.noteshelf-search-scope {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--ns-space-1);
+	margin-top: var(--ns-space-2);
+	animation-name: var(--ns-enter-animation);
+	animation-duration: var(--ns-duration-slow);
+	animation-timing-function: var(--ns-ease);
+	animation-fill-mode: both;
+}
+
+.noteshelf-view .noteshelf-chip {
+	max-width: 100%;
+	height: 22px;
+	padding: 0 10px;
+	overflow: hidden;
+	border: none;
+	border-radius: var(--ns-radius-pill);
+	background-color: var(--ns-field-bg);
+	box-shadow: none;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-caption);
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		color var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-view .noteshelf-chip:hover {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-view .noteshelf-chip.is-active {
+	background-color: var(--ns-accent-soft);
+	color: var(--ns-text);
+}
+
+.noteshelf-search-status {
+	color: var(--ns-text-faint);
+	font-size: var(--ns-font-caption);
+}
+
+.noteshelf-search-status:not(:empty) {
+	margin-top: var(--ns-space-1);
+}
+
+/* While searching, results replace the collections and smart lists. */
+.noteshelf-view.is-searching .noteshelf-collections,
+.noteshelf-view.is-searching .noteshelf-smart {
+	display: none;
+}
+
+/* Sections ---------------------------------------------------------- */
+
+.noteshelf-section {
+	margin-top: var(--ns-space-2);
+}
+
+.noteshelf-section-header {
+	display: flex;
+	align-items: center;
+	gap: var(--ns-space-1);
+	min-height: 28px;
+	padding: 0 var(--ns-space-1) 0 var(--ns-space-1);
+}
+
+.noteshelf-view .noteshelf-section-toggle {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 2px;
+	width: auto;
+	font-weight: inherit;
+	min-width: 0;
+	height: 24px;
+	padding: 0 var(--ns-space-1);
+	border: none;
+	border-radius: var(--radius-s, 6px);
+	background: none;
+	box-shadow: none;
+	color: var(--ns-text-muted);
+	cursor: pointer;
+}
+
+.noteshelf-view .noteshelf-section-toggle:hover {
+	background-color: transparent;
+	color: var(--ns-text);
+}
+
+.noteshelf-section-chevron {
+	display: flex;
+	color: var(--ns-text-faint);
+	transition: transform var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-section-chevron .svg-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.noteshelf-section.is-collapsed .noteshelf-section-chevron {
+	transform: rotate(-90deg);
+}
+
+.noteshelf-section-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--ns-font-caption);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+}
+
+/* Section actions stay quiet until the section is hovered or focused. */
+.noteshelf-collections .noteshelf-section-actions {
+	opacity: 0;
+	transition: opacity var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-collections .noteshelf-section-header:hover .noteshelf-section-actions,
+.noteshelf-collections .noteshelf-section-header:focus-within .noteshelf-section-actions,
+body.is-mobile .noteshelf-collections .noteshelf-section-actions {
+	opacity: 1;
+}
+
+.noteshelf-section.is-collapsed > .noteshelf-section-body {
+	display: none;
+}
+
+.noteshelf-section-body {
+	animation-name: var(--ns-enter-animation);
+	animation-duration: var(--ns-duration-slow);
+	animation-timing-function: var(--ns-ease);
+	animation-fill-mode: both;
+}
+
+/* ------------------------------------------------------------------ */
+/* Collections                                                         */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-breadcrumbs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+	margin: 0 0 var(--ns-space-2);
+	overflow: hidden;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-crumb-back.clickable-icon {
+	flex: 0 0 auto;
+	padding: 2px;
+}
+
+.noteshelf-view .noteshelf-crumb {
+	flex: 0 1 auto;
+	min-width: 0;
+	height: 22px;
+	padding: 0 6px;
+	overflow: hidden;
+	border: none;
+	border-radius: var(--radius-s, 6px);
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	font-size: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.noteshelf-view .noteshelf-crumb:hover {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-view .noteshelf-crumb.is-current {
+	flex-shrink: 0;
+	max-width: 60%;
+	color: var(--ns-text);
+	font-weight: 600;
+}
+
+.noteshelf-crumb-separator {
+	flex: 0 0 auto;
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-collection-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--ns-space-2);
+}
+
+@container noteshelf (max-width: 230px) {
+	.noteshelf-collection-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.noteshelf-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	padding: 10px 10px 9px 11px;
+	border-radius: var(--ns-radius-card);
+	background-color: var(--ns-card-bg);
+	box-shadow: var(--ns-card-shadow);
+	cursor: pointer;
+	outline: none;
+	user-select: none;
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		box-shadow var(--ns-duration) var(--ns-ease),
+		transform var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-card:hover {
+	box-shadow: var(--ns-card-shadow-hover);
+}
+
+.noteshelf-card:active {
+	transform: scale(0.98);
+}
+
+.noteshelf-card:focus-visible {
+	box-shadow:
+		var(--ns-card-shadow),
+		0 0 0 2px var(--ns-accent-strong);
+}
+
+.noteshelf-card.is-selected {
+	background-color: var(--ns-accent-soft);
+	background-color: color-mix(in srgb, var(--ns-card-accent) 16%, var(--ns-card-bg));
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ns-card-accent) 45%, transparent);
+}
+
+.noteshelf-card-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--ns-space-2);
+}
+
+.noteshelf-card-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 26px;
+	height: 26px;
+	border-radius: 8px;
+	background-color: var(--ns-accent-soft);
+	background-color: color-mix(in srgb, var(--ns-card-accent) 17%, transparent);
+	color: var(--ns-card-accent);
+}
+
+.noteshelf-card-icon .svg-icon {
+	width: 15px;
+	height: 15px;
+	stroke-width: 2;
+}
+
+.noteshelf-card-count {
+	color: var(--ns-text);
+	font-size: 18px;
+	font-variant-numeric: tabular-nums;
+	font-weight: 650;
+	line-height: 26px;
+	letter-spacing: -0.02em;
+}
+
+.noteshelf-card-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--ns-font-body);
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.noteshelf-card-footer {
+	display: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ns-space-1);
+	min-width: 0;
+	margin-top: -3px;
+}
+
+.noteshelf-card.has-children .noteshelf-card-footer {
+	display: flex;
+}
+
+.noteshelf-card-meta {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-caption);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-card-drill.clickable-icon {
+	flex: 0 0 auto;
+	margin: -2px -4px -2px 0;
+	padding: 2px;
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-card-drill.clickable-icon:hover {
+	color: var(--ns-card-accent);
+}
+
+.noteshelf-card-drill .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+/* Compact cards and the list layout use a single row per collection. */
+.noteshelf-view.is-compact .noteshelf-collection-grid {
+	gap: 6px;
+}
+
+.noteshelf-view.is-compact .noteshelf-card,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card {
+	flex-direction: row;
+	align-items: center;
+	gap: var(--ns-space-2);
+	padding: 6px 8px;
+	border-radius: var(--ns-radius-row);
+}
+
+.noteshelf-view.is-compact .noteshelf-card-top,
+.noteshelf-view.is-compact .noteshelf-card.has-children .noteshelf-card-footer,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-top,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card.has-children .noteshelf-card-footer {
+	display: contents;
+}
+
+.noteshelf-view.is-compact .noteshelf-card-icon,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-icon {
+	order: 0;
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+}
+
+.noteshelf-view.is-compact .noteshelf-card-icon .svg-icon,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-icon .svg-icon {
+	width: 13px;
+	height: 13px;
+}
+
+.noteshelf-view.is-compact .noteshelf-card-name,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-name {
+	flex: 1 1 auto;
+	order: 1;
+}
+
+.noteshelf-view.is-compact .noteshelf-card-count,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-count {
+	order: 2;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	font-weight: 500;
+	line-height: 1;
+}
+
+.noteshelf-view.is-compact .noteshelf-card-meta,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-meta {
+	display: none;
+}
+
+.noteshelf-view.is-compact .noteshelf-card-drill,
+.noteshelf-view.noteshelf-layout-list .noteshelf-card-drill {
+	order: 3;
+	margin: 0 -4px 0 -4px;
+}
+
+/* The list layout drops the card surfaces, like a classic folder list. */
+.noteshelf-view.noteshelf-layout-list .noteshelf-collection-grid {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1px;
+}
+
+.noteshelf-view.noteshelf-layout-list .noteshelf-card {
+	background-color: transparent;
+	box-shadow: none;
+}
+
+.noteshelf-view.noteshelf-layout-list .noteshelf-card:hover {
+	background-color: var(--ns-hover);
+}
+
+.noteshelf-view.noteshelf-layout-list .noteshelf-card.is-selected {
+	background-color: var(--ns-accent-soft);
+	background-color: color-mix(in srgb, var(--ns-card-accent) 16%, transparent);
+	box-shadow: none;
+}
+
+.noteshelf-view.noteshelf-layout-list .noteshelf-card:focus-visible {
+	box-shadow: var(--ns-focus-ring);
+}
+
+/* ------------------------------------------------------------------ */
+/* Smart lists                                                         */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-smart-list {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.noteshelf-smart-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 30px;
+	padding: 0 10px 0 8px;
+	border-radius: var(--ns-radius-row);
+	color: var(--ns-text);
+	font-size: var(--ns-font-body);
+	cursor: pointer;
+	outline: none;
+	user-select: none;
+	transition: background-color var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-smart-item:hover {
+	background-color: var(--ns-hover);
+}
+
+.noteshelf-smart-item.is-selected {
+	background-color: var(--ns-accent-soft);
+}
+
+.noteshelf-smart-item:focus-visible {
+	box-shadow: var(--ns-focus-ring);
+}
+
+.noteshelf-smart-icon {
+	display: flex;
+	flex: 0 0 auto;
+	color: var(--ns-accent);
+}
+
+.noteshelf-smart-icon .svg-icon {
+	width: 16px;
+	height: 16px;
+}
+
+.noteshelf-smart-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-smart-count {
+	flex: 0 0 auto;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	font-variant-numeric: tabular-nums;
+}
+
+.noteshelf-view.is-compact .noteshelf-smart-item {
+	min-height: 26px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Notes                                                               */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-notes {
+	margin-top: var(--ns-space-3);
+}
+
+.noteshelf-notes > .noteshelf-section-header {
+	gap: var(--ns-space-2);
+	padding: 0 var(--ns-space-1) var(--ns-space-1) var(--ns-space-2);
+}
+
+.noteshelf-notes .noteshelf-section-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--ns-text);
+	font-size: var(--ns-font-title);
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	text-transform: none;
+}
+
+.noteshelf-notes-count {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-note-list.noteshelf-enter,
+.noteshelf-view.is-searching .noteshelf-note-list {
+	animation-name: var(--ns-enter-animation);
+	animation-duration: var(--ns-duration-slow);
+	animation-timing-function: var(--ns-ease);
+	animation-fill-mode: both;
+}
+
+.noteshelf-group-label {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: 10px 10px 4px;
+	background-color: var(--ns-bg);
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-caption);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+}
+
+.noteshelf-note {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 8px 10px 9px;
+	border-radius: var(--ns-radius-row);
+	cursor: pointer;
+	outline: none;
+	user-select: none;
+	transition: background-color var(--ns-duration) var(--ns-ease);
+}
+
+/* Hairline separators between rows, hidden around hovered or active rows. */
+.noteshelf-note + .noteshelf-note::before {
+	position: absolute;
+	top: 0;
+	right: 10px;
+	left: 10px;
+	height: 1px;
+	background-color: var(--ns-separator);
+	content: '';
+	transition: opacity var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-note:hover::before,
+.noteshelf-note:hover + .noteshelf-note::before,
+.noteshelf-note.is-active::before,
+.noteshelf-note.is-active + .noteshelf-note::before {
+	opacity: 0;
+}
+
+.noteshelf-note:hover {
+	background-color: var(--ns-hover);
+}
+
+.noteshelf-note.is-active {
+	background-color: var(--ns-accent-soft);
+}
+
+.noteshelf-note:focus-visible {
+	box-shadow: var(--ns-focus-ring);
+}
+
+.noteshelf-note-title-row {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+}
+
+.noteshelf-note-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--ns-font-body);
+	font-weight: 600;
+	line-height: 1.35;
+}
+
+.noteshelf-note-pin,
+.noteshelf-note-attachment {
+	display: flex;
+	flex: 0 0 auto;
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-note-pin {
+	color: var(--ns-accent);
+}
+
+.noteshelf-note-pin .svg-icon,
+.noteshelf-note-attachment .svg-icon {
+	width: 12px;
+	height: 12px;
+}
+
+.noteshelf-note-meta {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	font-size: var(--ns-font-meta);
+	line-height: 1.35;
+}
+
+.noteshelf-note-date {
+	flex: 0 0 auto;
+	color: var(--ns-text);
+	font-variant-numeric: tabular-nums;
+	opacity: 0.8;
+}
+
+.noteshelf-note-preview {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ns-text-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-note-preview.is-empty {
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-note-folder {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ns-text-faint);
+	font-size: var(--ns-font-caption);
+	white-space: nowrap;
+}
+
+.noteshelf-note-folder > span:last-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.noteshelf-note-folder-icon {
+	display: flex;
+	flex: 0 0 auto;
+}
+
+.noteshelf-note-folder-icon .svg-icon {
+	width: 11px;
+	height: 11px;
+}
+
+.noteshelf-highlight {
+	padding: 0 1px;
+	border-radius: 3px;
+	background-color: var(--ns-highlight);
+	color: inherit;
+}
+
+.noteshelf-note-sentinel {
+	height: 1px;
+}
+
+.noteshelf-view.is-compact .noteshelf-note {
+	gap: 1px;
+	padding: 5px 10px 6px;
+}
+
+.noteshelf-view.is-compact .noteshelf-group-label {
+	padding-top: 8px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Empty states                                                        */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: var(--ns-space-4) var(--ns-space-3) 20px;
+	text-align: center;
+	animation-name: var(--ns-enter-animation);
+	animation-duration: var(--ns-duration-slow);
+	animation-timing-function: var(--ns-ease);
+	animation-fill-mode: both;
+}
+
+.noteshelf-empty.is-compact {
+	padding: var(--ns-space-2) var(--ns-space-3) var(--ns-space-3);
+}
+
+.noteshelf-empty-icon {
+	display: flex;
+	margin-bottom: 2px;
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-empty-icon .svg-icon {
+	width: 26px;
+	height: 26px;
+	stroke-width: 1.5;
+}
+
+.noteshelf-empty.is-compact .noteshelf-empty-icon .svg-icon {
+	width: 20px;
+	height: 20px;
+}
+
+.noteshelf-empty-title {
+	font-size: var(--ns-font-body);
+	font-weight: 600;
+}
+
+.noteshelf-empty-message {
+	max-width: 240px;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	line-height: 1.45;
+}
+
+.noteshelf-empty-action {
+	margin-top: var(--ns-space-1);
+	font-size: var(--ns-font-meta);
+}
+
+/* ------------------------------------------------------------------ */
+/* Icon visibility, touch devices                                      */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-view.noteshelf-hide-icons .noteshelf-card-icon,
+.noteshelf-view.noteshelf-hide-icons .noteshelf-smart-icon,
+.noteshelf-view.noteshelf-hide-icons .noteshelf-note-folder-icon,
+.noteshelf-view.noteshelf-hide-icons .noteshelf-empty-icon {
+	display: none;
+}
+
+body.is-mobile .noteshelf-smart-item {
+	min-height: 38px;
+}
+
+body.is-mobile .noteshelf-note {
+	padding-top: 10px;
+	padding-bottom: 11px;
+}
+
+body.is-mobile .noteshelf-card-drill.clickable-icon {
+	padding: 6px;
+	margin: -6px -8px -6px 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Modals                                                              */
+/* ------------------------------------------------------------------ */
+
+.noteshelf-prompt-error {
+	min-height: 1.4em;
+	color: var(--text-error);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-prompt .setting-item:first-child {
+	border-top: none;
+}
+
+.noteshelf-confirm-message {
+	margin-top: 0;
+}
+
+.noteshelf-confirm-details {
+	margin: 0 0 var(--ns-space-2);
+	color: var(--ns-text-muted);
+}
+
+.noteshelf-swatches {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+	gap: var(--ns-space-2);
+}
+
+.noteshelf-modal .noteshelf-swatch {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	height: auto;
+	padding: 10px 6px 8px;
+	border: none;
+	border-radius: var(--ns-radius-card);
+	background-color: transparent;
+	box-shadow: none;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	cursor: pointer;
+	transition: background-color var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-modal .noteshelf-swatch:hover,
+.noteshelf-modal .noteshelf-swatch.is-selected {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-swatch-dot {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	background-color: var(--ns-card-accent);
+	color: var(--background-primary);
+	transition: transform var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-swatch:hover .noteshelf-swatch-dot {
+	transform: scale(1.08);
+}
+
+.noteshelf-swatch-dot .svg-icon {
+	width: 14px;
+	height: 14px;
+	stroke-width: 3;
+}

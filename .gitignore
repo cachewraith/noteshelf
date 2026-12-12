@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build output (attached to GitHub releases, never committed)
+main.js
+*.js.map
+dist/
+
+# Test and tooling caches
+coverage/
+.vitest/
+*.tsbuildinfo
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Obsidian test data
+data.json
+.claude/
