@@ -8,14 +8,15 @@ describe('plugin initialization', () => {
 		const { app, plugin } = await setup();
 		expect(app.viewRegistry.has(VIEW_TYPE_NOTESHELF)).toBe(true);
 		expect([...app.commands.keys()].sort()).toEqual([
+			'create-board',
 			'create-collection',
 			'create-note',
 			'open',
 			'open-ai-panel',
-			'open-board',
 			'refresh',
 			'reveal-active-note',
 			'search',
+			'toggle-board-view',
 			'toggle-compact-layout',
 		]);
 		for (const id of app.commands.keys()) expect(id.startsWith('noteshelf')).toBe(false);

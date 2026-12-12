@@ -76,8 +76,9 @@ export class NoteShelfActions {
 		this.ctx.state.selectCollection(path, collection.childCount > 0);
 	}
 
-	async openBoard(path: string): Promise<void> {
-		await this.run('open the board', () => this.ctx.openBoard(path));
+	/** Creates an empty board note in a collection and opens it. */
+	async createBoard(path: string): Promise<void> {
+		await this.ctx.createBoard(path);
 	}
 
 	async renameCollection(path: string): Promise<void> {

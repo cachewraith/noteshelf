@@ -1,13 +1,10 @@
 import type { NoteShelfSettings } from '../types/Settings';
 
 export const DEFAULT_BOARD_COLUMNS: readonly string[] = Object.freeze([
-	'Backlog',
 	'To do',
 	'In progress',
-	'Review',
 	'Done',
 ]);
-export const DEFAULT_STATUS_PROPERTY = 'status';
 /** Default port of the local MCP server. */
 export const DEFAULT_MCP_PORT = 27185;
 
@@ -36,8 +33,9 @@ export const DEFAULT_SETTINGS: Readonly<NoteShelfSettings> = Object.freeze({
 	searchContent: true,
 	searchScope: 'vault',
 
-	statusProperty: DEFAULT_STATUS_PROPERTY,
 	defaultColumns: [...DEFAULT_BOARD_COLUMNS],
+	taskOpenMode: 'popup',
+	openBoardsAsBoards: true,
 
 	mcpEnabled: false,
 	mcpPort: DEFAULT_MCP_PORT,

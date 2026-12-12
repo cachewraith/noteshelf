@@ -519,6 +519,30 @@ export abstract class ItemView extends View {
 	}
 }
 
+/** Stand-in for Obsidian's Markdown editor view. */
+export class MarkdownView extends View {
+	file: TFile | null = null;
+	/** The line the editor was asked to show, from openFile's eState. */
+	line: number | null = null;
+	mode = 'source';
+	getViewType(): string {
+		return 'markdown';
+	}
+	getDisplayText(): string {
+		return this.file?.basename ?? '';
+	}
+	override async setState(state: unknown, _result: ViewStateResult): Promise<void> {
+		const record = (state ?? {}) as { file?: string; mode?: string };
+		if (typeof record.file === 'string') {
+			this.file = this.app.vault.getFileByPath(record.file);
+		}
+		if (typeof record.mode === 'string') this.mode = record.mode;
+	}
+	override getState(): Record<string, unknown> {
+		return { file: this.file?.path, mode: this.mode };
+	}
+}
+
 class EmptyView extends View {
 	getViewType(): string {
 		return 'empty';
@@ -552,9 +576,20 @@ export class WorkspaceLeaf {
 		if (state.active) this.app.workspace.setActiveLeaf(this);
 	}
 
-	async openFile(file: TFile): Promise<void> {
+	/** Like Obsidian: shows the file in a Markdown view and fires file-open. */
+	async openFile(file: TFile, openState: { eState?: { line?: number } } = {}): Promise<void> {
 		this.openedFiles.push(file);
+		if (!(this.view instanceof MarkdownView)) {
+			await this.view.onClose();
+			this.view.unload();
+			this.view = new MarkdownView(this);
+			this.view.load();
+		}
+		const view = this.view as MarkdownView;
+		view.file = file;
+		view.line = openState.eState?.line ?? null;
 		this.app.workspace.activeFile = file;
+		this.app.workspace.setActiveLeaf(this);
 		this.app.workspace.trigger('file-open', file);
 	}
 
@@ -627,6 +662,10 @@ export class Workspace extends Events {
 	}
 
 	activeLeaf: WorkspaceLeaf | null = null;
+
+	getMostRecentLeaf(): WorkspaceLeaf | null {
+		return this.activeLeaf;
+	}
 	saveLayoutRequests = 0;
 
 	setActiveLeaf(leaf: WorkspaceLeaf): void {
@@ -709,6 +748,7 @@ export class App {
 
 	constructor() {
 		this.workspace = new Workspace(this);
+		this.viewRegistry.set('markdown', (leaf) => new MarkdownView(leaf));
 		// Obsidian re-parses a note after it changes and then fires "changed".
 		const reparse = (file: TAbstractFile): void => {
 			if (!(file instanceof TFile) || file.extension !== 'md') return;
@@ -1008,6 +1048,12 @@ export class DropdownComponent extends ValueComponent<string> {
 		Object.assign(this.options, options);
 		return this;
 	}
+	addOption(value: string, display: string): this {
+		this.options[value] = display;
+		const option = this.selectEl.createEl('option', { text: display });
+		option.value = value;
+		return this;
+	}
 	setValue(value: string): this {
 		this.selectEl.value = value;
 		(this as { current?: string }).current = value;
@@ -1101,6 +1147,10 @@ export class Setting {
 	}
 	setHeading(): this {
 		this.isHeading = true;
+		return this;
+	}
+	setClass(cls: string): this {
+		this.settingEl.classList.add(cls);
 		return this;
 	}
 	private add<T>(component: T, cb: (component: T) => unknown): this {

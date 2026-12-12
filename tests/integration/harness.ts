@@ -115,36 +115,40 @@ export function typeInto(input: HTMLInputElement, value: string): void {
 	input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-/** Opens a collection's board and waits for it to render. */
+/** Opens a board note as a board and waits for it to render. */
 export async function openBoard(harness: Harness, path: string): Promise<KanbanView> {
 	await harness.plugin.openBoard(path);
 	const leaf = harness.app.workspace
 		.getLeavesOfType(VIEW_TYPE_KANBAN)
-		.find((candidate) => (candidate.view as unknown as KanbanView).projectPath === path);
+		.find((candidate) => (candidate.view as unknown as KanbanView).boardPath === path);
 	if (!leaf) throw new Error('Board did not open');
 	await settle(20);
 	return leaf.view as unknown as KanbanView;
 }
 
-/** Titles of the cards in each column, keyed by stage. */
+/** Card titles in each column, keyed by stage; done tasks are prefixed with ✓. */
 export function boardColumns(view: KanbanView): Record<string, string[]> {
 	const result: Record<string, string[]> = {};
 	for (const column of Array.from(
 		view.contentEl.querySelectorAll<HTMLElement>('.noteshelf-board-column'),
 	)) {
 		result[column.getAttribute('data-stage') ?? ''] = Array.from(
-			column.querySelectorAll('.noteshelf-board-card-title'),
-		).map((el) => el.textContent ?? '');
+			column.querySelectorAll<HTMLElement>('.noteshelf-board-card'),
+		).map(
+			(card) =>
+				`${card.classList.contains('is-done') ? '✓ ' : ''}${card.querySelector('.noteshelf-board-card-title')?.textContent ?? ''}`,
+		);
 	}
 	return result;
 }
 
-export function boardCard(view: KanbanView, path: string): HTMLElement {
-	const el = view.contentEl.querySelector<HTMLElement>(
-		`.noteshelf-board-card[data-path="${CSS.escape(path)}"]`,
-	);
-	if (!el) throw new Error(`Missing card ${path}`);
-	return el;
+/** The card whose title is `title`. */
+export function boardCard(view: KanbanView, title: string): HTMLElement {
+	const card = Array.from(
+		view.contentEl.querySelectorAll<HTMLElement>('.noteshelf-board-card'),
+	).find((el) => el.querySelector('.noteshelf-board-card-title')?.textContent === title);
+	if (!card) throw new Error(`Missing card ${title}`);
+	return card;
 }
 
 export function boardColumn(view: KanbanView, stage: string): HTMLElement {

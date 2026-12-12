@@ -52,11 +52,12 @@ export type AccentColor = (typeof ACCENT_COLORS)[number];
 export const COLLAPSIBLE_SECTIONS = ['collections', 'smart'] as const;
 export type CollapsibleSection = (typeof COLLAPSIBLE_SECTIONS)[number];
 
-/** Stages of one project board. The folder path is the key in `boards`. */
+export const TASK_OPEN_MODES = ['popup', 'editor'] as const;
+export type TaskOpenMode = (typeof TASK_OPEN_MODES)[number];
+
+/** Per-board settings. The board note's path is the key in `boards`. */
 export interface BoardConfig {
-	/** Ordered stage names, for example Backlog → To do → In progress → Review → Done. */
-	columns: string[];
-	/** When true, an MCP client may read and change this project. Off by default. */
+	/** When true, an MCP client may read and change this board. Off by default. */
 	shareWithAi: boolean;
 	/**
 	 * Tags a task needs before an AI may see or change it. Empty means every
@@ -95,10 +96,12 @@ export interface NoteShelfSettings {
 	searchScope: SearchScope;
 
 	// Boards
-	/** Frontmatter property that holds a task's stage. */
-	statusProperty: string;
 	/** Stages given to a new board. */
 	defaultColumns: string[];
+	/** Clicking a task opens it in a popup, or in the note at the task's line. */
+	taskOpenMode: TaskOpenMode;
+	/** Show board notes as boards when they are opened. */
+	openBoardsAsBoards: boolean;
 
 	// AI assistant over MCP (desktop only, off by default)
 	mcpEnabled: boolean;
@@ -114,7 +117,7 @@ export interface NoteShelfSettings {
 	lastSelection: NavigationSelection;
 	lastBrowsePath: string;
 	collapsedSections: CollapsibleSection[];
-	/** Board settings per project folder. */
+	/** Settings per board note. */
 	boards: Record<string, BoardConfig>;
 }
 

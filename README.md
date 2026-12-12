@@ -6,9 +6,9 @@ across your vault, and keep important notes pinned at the top.
 
 NoteShelf mostly changes how you get around. Your notes stay ordinary Markdown
 files in your vault, Obsidian's editor does all the editing, and the File
-Explorer keeps working next to it. Project boards add a Kanban view of a
-folder, and an optional, local AI connection lets an assistant move tasks on
-those boards.
+Explorer keeps working next to it. Boards turn one note into a Kanban board,
+and an optional, local AI connection lets an assistant move tasks on those
+boards.
 
 ## Features
 
@@ -28,11 +28,12 @@ those boards.
   menus. Give each collection its own accent color.
 - **Keyboard friendly.** Move through cards, lists and search results with the
   arrow keys.
-- **Project boards.** Open any collection as a Kanban board. Columns are stages
-  and cards are the notes in the folder, placed by their `status` property.
-  Drag cards or use the keyboard to move them.
+- **Boards.** One Markdown note becomes a Kanban board: its `##` headings are
+  the stages and its checkboxes are the tasks. Drag cards, open a task in a
+  popup or in the editor, label and filter tasks, and switch back to plain
+  Markdown at any time.
 - **AI access over MCP (optional, desktop).** Let an assistant such as Claude
-  read a project board and move tasks to the next stage. Off by default, local
+  read a board and move tasks to the next stage. Off by default, local
   only, token protected, and every change can be undone.
 - **Fits your setup.** Uses your theme's colors and fonts in light and dark mode,
   with card or list layouts, a compact mode for narrow sidebars, and reduced
@@ -146,83 +147,104 @@ The first search reads your notes once to build the search index, and later
 searches use it. If you turn off **Search note contents**, only titles, tags and
 folder names are searched.
 
-## Project boards
+## Boards
 
-A board shows one collection (folder) as a Kanban board in the main area. The
-board is only a view over your notes; NoteShelf does not keep a second copy.
+A board is **one Markdown note**. Its `##` headings are the stages (columns),
+and the checkboxes under each heading are its tasks (cards):
 
-- **Projects** are folders, for example `Projects/Website`.
-- **Tasks** are the Markdown notes directly inside that folder. Notes in
-  subfolders are not part of the board.
-- **Stages** are the board's columns, `Backlog → To do → In progress → Review →
-Done` by default. A task's stage is its `status` property:
+```markdown
+---
+noteshelf-board: true
+---
 
-  ```yaml
-  ---
-  status: In progress
-  ---
-  ```
+## To do
 
-  Stage names match regardless of case. Notes without a `status`, or with one
-  that is not a stage of the board, are shown in the first column. Those notes
-  are marked with their unknown status so you can spot them.
+- [ ] Fix login #bug #frontend
+      Users cannot sign in after the update.
+- [ ] Write docs
 
-**Opening a board.** Right-click a collection and choose **Open as board**,
-right-click a folder in the File Explorer and choose **Open as board**, or run
-**NoteShelf: Open board for selected collection**. Each project opens in one
-tab; opening it again switches to that tab.
+## In progress
+
+- [ ] Build API #backend
+
+## Done
+
+- [x] Set up CI
+```
+
+- **Stages** are the level-2 headings, in order.
+- **Tasks** are the `- [ ]` checkboxes directly under a heading. Lines indented
+  under a task are its **notes**, and `#tags` in its text are its **labels**.
+- Tasks in the last stage are ticked (`- [x]`). Moving a task into the last
+  stage ticks it, and moving it out clears the tick.
+- Anything else in the note, such as an introduction or links, is kept as it is.
+  NoteShelf changes only the lines of the task or heading you change.
+
+**Creating a board.** Run **NoteShelf: Create board**, or right-click a
+collection (or a folder in the File Explorer) and choose **New board**. This
+creates a new, empty note called _Board_ in that folder, with the default
+stages, and opens it. Other notes in the folder are not touched and do not
+become tasks. To turn an existing note into a board, open it as a board and
+choose **Turn into a board**, which adds `noteshelf-board: true` to its
+properties.
+
+**Board and Markdown.** Board notes open as boards. Use the **Open as Markdown**
+button (page icon) on the board, or **NoteShelf: Switch between board and
+Markdown**, to see and edit the plain text; run the command again to go back.
+A tab you switched to Markdown stays in Markdown. Turn off **Open board notes as
+boards** to always open them in the editor.
+
+**Opening a task.** Click a card, or press Enter, to open the task:
+
+- **In a popup** (the default): edit its text, stage, done state, labels and
+  notes, delete it, or choose **Open in editor**.
+- **In the editor**: the board note opens in a new tab with the cursor on the
+  task's line.
+
+Choose the default under **Settings → NoteShelf → Boards → Open tasks in**.
+Hold Ctrl (Cmd on macOS) while clicking to use the other one. The card menu
+always offers both.
 
 **Working with cards.**
 
-- Drag a card to another column to change its stage.
-- Click a card, or press Enter, to open the note in a new tab so the board stays
-  open. Hold Ctrl (Cmd on macOS) for Obsidian's usual new-tab, split and window
-  choices.
-- Right-click a card for **Move to** each stage, open, rename and delete.
-- The **+** button in a column header creates a task with that column's stage.
-- **Edit stages** (columns icon) changes the board's stages. Tasks in a removed
-  stage move to the first column on the board; their notes are not changed.
+- Drag a card to another stage, or onto another card to place it before that
+  card.
+- Right-click a card to open it, mark it done, move it to a stage, change its
+  labels or delete it.
+- The **+** in a column header adds a task to that stage. Type `#labels` in the
+  text if you like.
+- The **…** in a column header renames the stage, moves it left or right, or
+  deletes it. Only empty stages can be deleted. **Add stage** adds one at the
+  end.
 
-**Labels.** Labels are ordinary Obsidian tags, so they also work in search,
-the tag pane and other plugins.
+**Labels.** Labels are ordinary Obsidian tags, so they also work in search and
+the tag pane.
 
-- Cards show their labels. The bar above the columns lists every label used in
-  the project with its task count.
-- Click a label in the bar, or on a card, to show only tasks with that label.
-  Select several to show tasks with any of them, and **All** to clear the
-  filter. A label also matches its nested tags: `#bug` shows `#bug/critical`.
-  The filter is remembered with the board's tab.
-- To label a task, right-click it and tick a label, or choose **Edit labels…**
-  (or press **L** on a focused card) and type them, separated by commas.
+- The bar above the columns lists every label on the board with its task count.
+  Click labels there, or on a card, to show only tasks with any of them, and
+  **All** to clear the filter. A label also matches its nested tags: `#bug`
+  shows `#bug/critical`. The filter is remembered with the board's tab.
+- To label a task, right-click it and tick a label, choose **Edit labels…**,
+  press **L** on a focused card, or use the popup.
 - New tasks created while the board is filtered get the filter's labels.
-- Labels are stored in the note's `tags` property; nothing else in the note
-  changes. A tag written in the note's text (`#tag`) is shown and filtered too,
-  but you remove it by editing the text.
 - The same labels decide which tasks an AI may work on; see
   [Choosing which tasks AI works on](#choosing-which-tasks-ai-works-on).
 
-**What a board changes.** Moving a card changes only the task's `status`
-property, and editing labels changes only its `tags` property, through
-Obsidian's frontmatter API. The rest of the frontmatter and
-the note's text stay exactly as they were. Opening or browsing a board never
-changes a note. The board updates live when notes are created, edited,
-renamed, moved or deleted, from NoteShelf or anywhere else.
-
-**Where board settings live.** Stages and sharing choices are saved per folder
-in `.obsidian/plugins/noteshelf/data.json`, so they sync with the rest of your
-vault configuration. They follow the folder when you rename or move it, and are
-removed when the folder is deleted. Removing a board under **Settings →
-NoteShelf → Boards** keeps every note.
+**Live updates.** Edits made in the Markdown editor, by sync or by another
+plugin show up on the board right away. Renaming or moving the note keeps the
+board open, and its settings (AI sharing and labels) follow it.
 
 Keyboard keys on a board:
 
 | Key                         | Action                                            |
 | --------------------------- | ------------------------------------------------- |
-| Up / Down arrow             | Move between cards in a column.                   |
-| Left / Right arrow          | Move to the nearest card in the next column.      |
+| Up / Down arrow             | Move between cards in a stage.                    |
+| Left / Right arrow          | Move to the nearest card in the next stage.       |
 | Alt + Left / Right arrow    | Move the focused card to the previous/next stage. |
-| Enter or Space              | Open the focused card's note.                     |
-| L                           | Edit the focused card's labels.                   |
+| Enter                       | Open the task (Ctrl/Cmd + Enter: the other way).  |
+| Space                       | Mark the task done or not done.                   |
+| L                           | Edit the task's labels.                           |
+| Delete                      | Delete the task, after confirmation.              |
 | Shift + F10 or the Menu key | Open the card's context menu.                     |
 
 ## AI access over MCP
@@ -254,63 +276,65 @@ small HTTP server inside Obsidian, at `http://127.0.0.1:27185/mcp` by default.
 - **Web pages are refused.** Requests that come from a browser page (they carry
   an `Origin` header) or that use a host name other than `127.0.0.1` or
   `localhost` are rejected, which blocks DNS rebinding attacks.
-- **Only shared projects.** An AI client sees a project only after you turn on
-  **Share this project with AI** for it, in the AI context panel or under
-  **Settings → NoteShelf → Boards**. New boards are not shared. Notes outside
-  shared project folders, including notes in their subfolders, are not
-  reachable.
-- **Only labelled tasks (optional).** Set **AI may work on tasks tagged** for a
-  board to decide which tasks an AI may pick up. See
+- **Only shared boards.** An AI client sees a board only after you turn on
+  **Share this board with AI** for it, in the AI context panel or under
+  **Settings → NoteShelf → Your boards**. New boards are not shared. Other
+  notes in your vault are never reachable.
+- **Only labelled tasks (optional).** Set **AI may work on tasks labelled** for
+  a board to decide which tasks an AI may pick up. See
   [Choosing which tasks AI works on](#choosing-which-tasks-ai-works-on).
-- **No deletes.** There is no tool to delete, rename or move notes between
-  folders. An AI can change a task's stage, create a task and append a note.
+- **No deletes or rewrites.** There is no tool to delete a task, edit its text
+  or touch any other note. An AI can change a task's stage, add a task and add a
+  note under a task.
 - **Ask first (optional).** Turn on **Ask before applying AI changes** to
   confirm each change in Obsidian before it is made.
 - **Undo.** Every change appears in the AI context panel with an **Undo**
   button. Undo refuses to overwrite work: a move is not undone if the task was
-  moved again, a created task is not deleted if it was edited, and a note is not
-  removed if the end of the task changed since.
+  moved again, an added task is not removed if its notes were edited, and an
+  added note is not removed if it was changed.
 
 ### Choosing which tasks AI works on
 
-Each board has a setting **AI may work on tasks tagged**, in the AI context
-panel and under **Settings → NoteShelf → Boards**. Enter one or more labels
+Each board has a setting **AI may work on tasks labelled**, in the AI context
+panel and under **Settings → NoteShelf → Your boards**. Enter one or more labels
 (tags), separated by commas, for example `#ai, #ready`.
 
-- **Empty (default):** an AI can work on every task in a shared project.
-- **With labels:** an AI only sees tasks that have at least one of the labels,
-  in their `tags` property or as an inline `#tag`. Other tasks are left out of
-  `list_projects`, `get_board` and the project context, and `get_task`,
-  `move_task` and `add_task_note` refuse them.
+- **Empty (default):** an AI can work on every task on a shared board.
+- **With labels:** an AI only sees tasks that have at least one of the labels in
+  their text. Other tasks are left out of `list_projects`, `get_board` and the
+  board context, and `get_task`, `move_task` and `add_task_note` refuse them.
 - Matching ignores case and includes nested tags, so `#ai` also allows
   `#ai/backend`.
 - Tasks the AI creates get the first label, so it can keep working on them.
 - On the board, cards the AI may work on show a small bot icon.
 
-To hand a task to the AI, add the label to it, for example `tags: [ai]`. To take
-it back, remove the label. The change applies at once, even mid-session.
+To hand a task to the AI, add the label to it, for example
+`- [ ] Fix login #ai`. To take it back, remove the label. The change applies at once, even mid-session.
 
 ### What an AI client can do
 
-| Tool            | Purpose                                                          |
-| --------------- | ---------------------------------------------------------------- |
-| `list_projects` | Shared projects, their stages, AI labels and task counts.        |
-| `get_board`     | The stages of one project and the tasks in each.                 |
-| `get_task`      | A task's Markdown content, frontmatter, tags and stage.          |
-| `move_task`     | Move a task to a named stage, or to the next or previous stage.  |
-| `create_task`   | Create a task note in a project, in a given stage.               |
-| `add_task_note` | Append a dated comment or progress note to a task, as a callout. |
+| Tool            | Purpose                                                            |
+| --------------- | ------------------------------------------------------------------ |
+| `list_projects` | Shared boards, their stages, AI labels and task counts.            |
+| `get_board`     | The stages of one board and its tasks, with ids, labels and notes. |
+| `get_task`      | One task: its text, labels, stage, done state and notes.           |
+| `move_task`     | Move a task to a named stage, or to the next or previous stage.    |
+| `create_task`   | Add a checkbox task to a board, in a given stage.                  |
+| `add_task_note` | Add a dated comment or progress note under a task.                 |
+
+Boards are identified by the path of their note, and tasks by an id from
+`get_board`. A task's id changes when its text changes.
 
 Resources: `noteshelf://project/{project}/board` (the board as JSON),
-`noteshelf://project/{project}/context` (a Markdown overview of the project and
-its notes) and `noteshelf://activity` (recent AI changes). `{project}` is the
-URL-encoded folder path.
+`noteshelf://project/{project}/context` (a Markdown overview of the board) and
+`noteshelf://activity` (recent AI changes). `{project}` is the URL-encoded path
+of the board note.
 
 ### Setting up a client
 
 1. Open **Settings → NoteShelf → AI access over MCP** and turn on **Allow AI
    clients to work with boards**.
-2. Open a board and turn on **Share this project with AI** in the AI context
+2. Open a board and turn on **Share this board with AI** in the AI context
    panel (bot icon on the board, or **NoteShelf: Open AI context panel**).
 3. Choose **Connect a client** (in settings, or in the AI context panel). A
    dialog shows the setup for each kind of client. Click a box to select it and
@@ -403,12 +427,12 @@ settings search.
 
 **Boards**
 
-| Setting                | What it does                                                                 |
-| ---------------------- | ---------------------------------------------------------------------------- |
-| Status property        | The frontmatter property that holds a task's stage. `status` by default.     |
-| Default stages         | Stages for new boards, separated by commas.                                  |
-| AI labels (each board) | Tags a task needs before AI may work on it; empty allows every task.         |
-| Your boards            | Share each board with AI, open it, or delete the board (the notes are kept). |
+| Setting                    | What it does                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| Open tasks in              | Clicking a card opens a popup (default) or the editor at the task's line.       |
+| Open board notes as boards | Show board notes as boards when you open them.                                  |
+| Default stages             | Stages for new boards, separated by commas.                                     |
+| Your boards                | Every board note, with its AI labels, sharing with AI, and a button to open it. |
 
 **AI access over MCP** (desktop only)
 
@@ -432,17 +456,18 @@ common display settings without opening Settings.
 These commands appear in the command palette. Assign hotkeys to them under
 **Settings → Hotkeys**. NoteShelf does not set any hotkeys by default.
 
-| Command                                       | Action                                                                      |
-| --------------------------------------------- | --------------------------------------------------------------------------- |
-| NoteShelf: Open                               | Show the NoteShelf sidebar.                                                 |
-| NoteShelf: Search notes                       | Show NoteShelf and focus the search field.                                  |
-| NoteShelf: Create note in selected collection | New note in the selected collection.                                        |
-| NoteShelf: Create collection                  | New folder at the current level.                                            |
-| NoteShelf: Show collection of current note    | Select the folder of the note you are editing.                              |
-| NoteShelf: Refresh navigation                 | Re-read folders and notes.                                                  |
-| NoteShelf: Toggle compact layout              | Switch compact mode on or off.                                              |
-| NoteShelf: Open board for selected collection | Open the board of the selected collection, or of the current note's folder. |
-| NoteShelf: Open AI context panel              | Show the AI context panel in the right sidebar.                             |
+| Command                                       | Action                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------ |
+| NoteShelf: Open                               | Show the NoteShelf sidebar.                                        |
+| NoteShelf: Search notes                       | Show NoteShelf and focus the search field.                         |
+| NoteShelf: Create note in selected collection | New note in the selected collection.                               |
+| NoteShelf: Create collection                  | New folder at the current level.                                   |
+| NoteShelf: Show collection of current note    | Select the folder of the note you are editing.                     |
+| NoteShelf: Refresh navigation                 | Re-read folders and notes.                                         |
+| NoteShelf: Toggle compact layout              | Switch compact mode on or off.                                     |
+| NoteShelf: Create board                       | Create an empty board note in the selected collection and open it. |
+| NoteShelf: Switch between board and Markdown  | Show the current board note as Markdown, or as a board.            |
+| NoteShelf: Open AI context panel              | Show the AI context panel in the right sidebar.                    |
 
 Inside the NoteShelf sidebar:
 
@@ -482,10 +507,10 @@ name and a screenshot.
 - It never edits a note while you browse. Reading previews and building the
   search index use Obsidian's read-only file access.
 - Notes are only renamed, moved, created or deleted when you choose to, using
-  Obsidian's own file manager. Moving a card on a board changes only that
-  note's `status` property. An AI client you connected can change stages,
-  create tasks and append notes in projects you shared, and every such change
-  is logged with an undo.
+  Obsidian's own file manager. Changing a board edits only the lines of the
+  task or stage you changed, in the board's own note. An AI client you
+  connected can move tasks, add tasks and add notes on boards you shared, and
+  every such change is logged with an undo.
 - Pins, collection colors, boards, the access token and preferences are saved
   in `.obsidian/plugins/noteshelf/data.json` in your vault.
 - Uninstalling NoteShelf removes only the plugin folder. Your notes and folders
@@ -508,9 +533,15 @@ Maintenance**. Very long notes are indexed up to their first 200,000 characters.
 **A collection shows "No notes" but has content.** The notes are probably in its
 subfolders. Open a subfolder, or turn on **Include notes from subfolders**.
 
-**A card is in the wrong column.** Check the note's `status` property (or the
-property set under **Boards → Status property**). Values that are not one of the
-board's stages put the card in the first column, with the value shown on it.
+**A checkbox does not show up as a card.** Only checkboxes that start a line
+(no indentation) under a `##` heading are tasks. Indented checkboxes are notes
+of the task above them, and checkboxes before the first `##` heading or under
+`###` headings are ignored.
+
+**A board note opens in the editor.** Check that its properties contain
+`noteshelf-board: true` and that **Open board notes as boards** is on. A tab you
+switched to Markdown stays in Markdown; run **NoteShelf: Switch between board
+and Markdown** to go back.
 
 **The AI client cannot connect.** Check the status line under **Settings →
 NoteShelf → AI access over MCP**. “Port … is already in use” means another
@@ -518,8 +549,8 @@ program uses that port; choose another and update the client. A `401` error
 means the token is wrong or was regenerated; copy the setup again. Obsidian
 must be running with this vault open.
 
-**The AI says a project was not found.** Turn on **Share this project with AI**
-for it. Unshared projects are hidden from AI clients.
+**The AI says a board was not found.** Turn on **Share this board with AI** for
+it. Unshared boards are hidden from AI clients.
 
 **"Reveal in file explorer" does nothing.** That action needs the Files core
 plugin. Turn it on under **Settings → Core plugins**.
@@ -546,13 +577,18 @@ Yes, except AI access over MCP, which needs the desktop app. Boards work on
 mobile too. Most testing has been on desktop, so please report anything that
 looks wrong on a phone or tablet.
 
-**Can a task be a checklist item in one board note, like other Kanban plugins?**
-No. Each task is its own note, so tasks can hold any content, links and
-properties, and work with search, pins and the rest of Obsidian.
+**Where is a board stored?**
+In its own Markdown note. Tasks are checkboxes in that note, so a board works
+with search, links, sync and version history like any other note, and you can
+read or edit it as plain Markdown.
 
-**Are stages shared between projects?**
-No. Each board has its own stages. New boards start with the **Default stages**
-from settings.
+**Can a task link to a longer note?**
+Yes. Put a `[[link]]` in the task's text or notes; open the task in the editor
+to follow it.
+
+**Are stages shared between boards?**
+No. Each board's stages are its own headings. New boards start with the
+**Default stages** from settings.
 
 **Will it slow down a large vault?**
 NoteShelf reacts to vault changes instead of scanning repeatedly, renders long

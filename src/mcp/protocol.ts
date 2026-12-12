@@ -36,63 +36,66 @@ interface ToolDefinition {
 	run: (service: AiTaskService, args: Record<string, unknown>) => unknown;
 }
 
-const taskProperty = {
-	type: 'string',
-	description:
-		'Vault path of the task note, as returned by get_board, for example "Projects/Website/Fix login.md".',
-};
 const projectProperty = {
 	type: 'string',
 	description:
-		'Vault path of the project folder, as returned by list_projects, for example "Projects/Website".',
+		'Vault path of the board note, as returned by list_projects, for example "Projects/Website/Board.md".',
 };
+const taskProperty = {
+	type: 'string',
+	description:
+		'Task id from get_board, for example "t1k2j3h4". Ids change when a task\'s text changes.',
+};
+const readOnly = { readOnlyHint: true, openWorldHint: false };
+const writes = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 const TOOLS: ToolDefinition[] = [
 	{
 		name: 'list_projects',
-		title: 'List projects',
+		title: 'List boards',
 		description:
-			'Lists the project boards the user shared with AI, with their stages, the labels (tags) a task needs before AI may work on it, and how many such tasks are in each stage.',
+			'Lists the board notes the user shared with AI, with their stages, the labels (tags) a task needs before AI may work on it, and how many such tasks are in each stage.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-		annotations: { readOnlyHint: true, openWorldHint: false },
+		annotations: readOnly,
 		run: (service) => service.listProjects(),
 	},
 	{
 		name: 'get_board',
 		title: 'Get board',
 		description:
-			'Returns the stages (columns) of a project board in order and the tasks in each stage. Notes without a known stage are listed in the first stage.',
+			'Returns the stages of a board in order and the tasks in each, with their ids, labels, done state and notes.',
 		inputSchema: {
 			type: 'object',
 			properties: { project: projectProperty },
 			required: ['project'],
 			additionalProperties: false,
 		},
-		annotations: { readOnlyHint: true, openWorldHint: false },
+		annotations: readOnly,
 		run: (service, args) => service.getBoard(args.project),
 	},
 	{
 		name: 'get_task',
 		title: 'Get task',
 		description:
-			"Returns a task's Markdown content, frontmatter, tags, stage and the board's stages.",
+			"Returns one task: its text, labels, stage, done state, notes and the board's stages.",
 		inputSchema: {
 			type: 'object',
-			properties: { task: taskProperty },
-			required: ['task'],
+			properties: { project: projectProperty, task: taskProperty },
+			required: ['project', 'task'],
 			additionalProperties: false,
 		},
-		annotations: { readOnlyHint: true, openWorldHint: false },
-		run: (service, args) => service.getTask(args.task),
+		annotations: readOnly,
+		run: (service, args) => service.getTask(args.project, args.task),
 	},
 	{
 		name: 'move_task',
 		title: 'Move task',
 		description:
-			'Moves a task to another stage by changing only its status property. Give "stage" to move to a named stage, or "direction" ("next" or "previous") to move one step. With neither, the task moves to the next stage.',
+			'Moves a task to another stage. Give "stage" to move to a named stage, or "direction" ("next" or "previous") to move one step. With neither, the task moves to the next stage. Tasks in the last stage are ticked as done.',
 		inputSchema: {
 			type: 'object',
 			properties: {
+				project: projectProperty,
 				task: taskProperty,
 				stage: { type: 'string', description: 'Name of the target stage.' },
 				direction: {
@@ -101,66 +104,53 @@ const TOOLS: ToolDefinition[] = [
 					description: 'Move one stage forward or back. Ignored when "stage" is given.',
 				},
 			},
-			required: ['task'],
+			required: ['project', 'task'],
 			additionalProperties: false,
 		},
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false,
-		},
-		run: (service, args) => service.moveTask(args.task, args.stage, args.direction),
+		annotations: { ...writes, idempotentHint: true },
+		run: (service, args) =>
+			service.moveTask(args.project, args.task, args.stage, args.direction),
 	},
 	{
 		name: 'create_task',
 		title: 'Create task',
 		description:
-			'Creates a task note in a project, in the given stage (the first stage by default). The title becomes the file name.',
+			'Adds a checkbox task to a board, in the given stage (the first stage by default). #labels in the title become labels.',
 		inputSchema: {
 			type: 'object',
 			properties: {
 				project: projectProperty,
-				title: {
-					type: 'string',
-					description: 'Task title. It cannot contain \\ / : * ? " < > | # ^ [ ].',
-				},
+				title: { type: 'string', description: 'Task text, on one line.' },
 				stage: { type: 'string', description: 'Stage of the new task.' },
-				content: { type: 'string', description: 'Optional Markdown body.' },
+				notes: {
+					type: 'string',
+					description: 'Optional notes, shown indented under the task.',
+				},
 			},
 			required: ['project', 'title'],
 			additionalProperties: false,
 		},
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false,
-		},
+		annotations: { ...writes, idempotentHint: false },
 		run: (service, args) =>
-			service.createTask(args.project, args.title, args.stage, args.content),
+			service.createTask(args.project, args.title, args.stage, args.notes),
 	},
 	{
 		name: 'add_task_note',
 		title: 'Add task note',
 		description:
-			'Appends a dated comment or progress note to the end of a task as a callout. Existing text is never changed.',
+			'Adds a dated comment or progress note under a task. Existing text is never changed.',
 		inputSchema: {
 			type: 'object',
 			properties: {
+				project: projectProperty,
 				task: taskProperty,
-				note: { type: 'string', description: 'Markdown text of the note.' },
+				note: { type: 'string', description: 'The note, on one line.' },
 			},
-			required: ['task', 'note'],
+			required: ['project', 'task', 'note'],
 			additionalProperties: false,
 		},
-		annotations: {
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false,
-		},
-		run: (service, args) => service.addTaskNote(args.task, args.note),
+		annotations: { ...writes, idempotentHint: false },
+		run: (service, args) => service.addTaskNote(args.project, args.task, args.note),
 	},
 ];
 
@@ -174,9 +164,9 @@ export function projectUri(path: string, kind: 'board' | 'context'): string {
 }
 
 const SERVER_INSTRUCTIONS = [
-	'NoteShelf exposes project Kanban boards from an Obsidian vault.',
-	'A project is a folder, each task is a Markdown note in it, and its stage is a frontmatter property.',
-	'Call list_projects first, then get_board. Use the task paths returned by get_board.',
+	'NoteShelf exposes Kanban boards from an Obsidian vault.',
+	'Each board is one Markdown note: its ## headings are the stages and the checkboxes under them are the tasks.',
+	'Call list_projects first, then get_board. Use the board paths and task ids it returns.',
 	'The user decides which tasks you may work on: when a project has aiLabels, only tasks tagged with one of them are visible, and tasks you create get the first label.',
 	'Every change is shown to the user in Obsidian and can be undone there. Notes cannot be deleted.',
 ].join(' ');
@@ -276,7 +266,7 @@ export class McpProtocol {
 			case 'tools/call':
 				return this.callTool(params);
 			case 'resources/list':
-				return { resources: this.listResources() };
+				return { resources: await this.listResources() };
 			case 'resources/templates/list':
 				return {
 					resourceTemplates: [
@@ -284,13 +274,13 @@ export class McpProtocol {
 							uriTemplate: 'noteshelf://project/{project}/board',
 							name: 'Project board',
 							description:
-								'Stages and tasks of a shared project, as JSON. {project} is the URL-encoded folder path.',
+								'Stages and tasks of a shared board, as JSON. {project} is the URL-encoded path of the board note.',
 							mimeType: 'application/json',
 						},
 						{
 							uriTemplate: 'noteshelf://project/{project}/context',
 							name: 'Project context',
-							description: 'A Markdown overview of a shared project and its notes.',
+							description: 'A Markdown overview of a shared board and its tasks.',
 							mimeType: 'text/markdown',
 						},
 					],
@@ -345,17 +335,17 @@ export class McpProtocol {
 		}
 	}
 
-	private listResources(): unknown[] {
+	private async listResources(): Promise<unknown[]> {
 		const resources: unknown[] = [
 			{
 				uri: ACTIVITY_URI,
 				name: 'activity',
 				title: 'Recent AI activity',
-				description: 'Changes AI clients made to shared projects during this session.',
+				description: 'Changes AI clients made to shared boards during this session.',
 				mimeType: 'application/json',
 			},
 		];
-		for (const project of this.service.listProjects().projects) {
+		for (const project of (await this.service.listProjects()).projects) {
 			resources.push(
 				{
 					uri: projectUri(project.path, 'board'),
@@ -403,7 +393,7 @@ export class McpProtocol {
 							{
 								uri,
 								mimeType: 'application/json',
-								text: JSON.stringify(this.service.getBoard(project), null, 2),
+								text: JSON.stringify(await this.service.getBoard(project), null, 2),
 							},
 						],
 					};

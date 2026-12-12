@@ -1,7 +1,7 @@
 import { validateLabels } from '../board/labels';
-import { isValidPropertyName, validateColumns } from '../board/stages';
+import { validateColumns } from '../board/stages';
 import { RECENT_LIMIT_MAX, RECENT_LIMIT_MIN } from '../constants';
-import { createDefaultSettings, DEFAULT_BOARD_COLUMNS } from '../settings/defaults';
+import { createDefaultSettings } from '../settings/defaults';
 import { SMART_SECTION_IDS, type NavigationSelection } from '../types/Navigation';
 import {
 	ACCENT_COLORS,
@@ -13,6 +13,7 @@ import {
 	OPEN_MODES,
 	SEARCH_SCOPES,
 	SORT_ORDERS,
+	TASK_OPEN_MODES,
 	type AccentColor,
 	type BoardConfig,
 	type NoteShelfSettings,
@@ -112,18 +113,14 @@ function validateBoards(value: unknown): Record<string, BoardConfig> {
 	if (!isRecord(value)) return result;
 	for (const [key, board] of Object.entries(value)) {
 		const path = notePath(key);
-		if (path === null || !isRecord(board)) continue;
+		// Boards are notes. Entries for folders come from NoteShelf 1.1 and are dropped.
+		if (path === null || !path.toLowerCase().endsWith('.md') || !isRecord(board)) continue;
 		result[path] = {
-			columns: validateColumnSetting(board.columns, DEFAULT_BOARD_COLUMNS),
 			shareWithAi: bool(board.shareWithAi, false),
 			aiLabels: validateLabelSetting(board.aiLabels),
 		};
 	}
 	return result;
-}
-
-function propertyName(value: unknown, fallback: string): string {
-	return typeof value === 'string' && isValidPropertyName(value) ? value.trim() : fallback;
 }
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
@@ -177,8 +174,9 @@ export function validateSettings(raw: unknown): NoteShelfSettings {
 		lastBrowsePath: folderPath(raw.lastBrowsePath, defaults.lastBrowsePath),
 		collapsedSections: validateCollapsed(raw.collapsedSections),
 
-		statusProperty: propertyName(raw.statusProperty, defaults.statusProperty),
 		defaultColumns: validateColumnSetting(raw.defaultColumns, defaults.defaultColumns),
+		taskOpenMode: oneOf(TASK_OPEN_MODES, raw.taskOpenMode, defaults.taskOpenMode),
+		openBoardsAsBoards: bool(raw.openBoardsAsBoards, defaults.openBoardsAsBoards),
 		mcpEnabled: bool(raw.mcpEnabled, defaults.mcpEnabled),
 		mcpPort: clampInt(raw.mcpPort, MCP_PORT_MIN, MCP_PORT_MAX, defaults.mcpPort),
 		mcpToken: token(raw.mcpToken),

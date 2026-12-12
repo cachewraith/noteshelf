@@ -70,19 +70,16 @@ Use a vault with several thousand notes.
 
 ## Boards
 
-- [ ] **Open as board** (collection menu, File Explorer folder menu, command) opens one tab per project in the main area.
-- [ ] Notes appear in the column of their `status`; notes without one, or with an unknown one, appear in the first column with the value shown.
-- [ ] Dragging a card to another column changes only `status`; other properties and the text are unchanged (check in source mode).
-- [ ] Alt+Left/Right moves the focused card and keeps focus on it; arrow keys move between cards.
-- [ ] Clicking a card opens the note in a new tab and the board stays open.
-- [ ] The **+** in a column header creates a note with that column's status.
-- [ ] **Edit stages** changes the columns; tasks in a removed stage show in the first column and their notes are untouched.
-- [ ] Creating, editing the status of, renaming, moving out and deleting notes in the folder (also from the File Explorer) update the board without a refresh.
-- [ ] Renaming the project folder keeps the board and its tab; deleting it shows “Board not found”.
-- [ ] Restarting Obsidian reopens the board tab on the same project.
-- [ ] The label bar lists the project's tags with counts; clicking labels (in the bar or on a card) filters the board, **All** clears it, and the filter survives a restart.
-- [ ] **Edit labels…** and **L** change only the `tags` property; ticking a label in the card menu adds or removes it; removing an inline `#tag` explains it must be edited in the text.
-- [ ] A task created while filtered gets the filter's labels.
+- [ ] **NoteShelf: Create board** and **New board** (collection and File Explorer menus) create an empty _Board_ note with the default stages, even in a folder with notes, and open it as a board.
+- [ ] Opening a board note from the File Explorer or NoteShelf shows the board; **Switch between board and Markdown** shows the plain text and back, and a tab switched to Markdown stays there.
+- [ ] `##` headings are stages; top-level checkboxes under them are cards; indented lines show as notes; `#tags` show as labels.
+- [ ] Clicking a card opens the popup; Save writes text, stage, done, labels and notes; Delete asks first; **Open in editor** opens the note at the task's line.
+- [ ] With **Open tasks in** set to the editor, clicking opens the editor at the line; Ctrl/Cmd-click does the opposite.
+- [ ] Dragging a card to another stage or onto another card moves only that task's lines (check in Markdown); the last stage ticks the checkbox.
+- [ ] Alt+Left/Right, Space, L and Delete work on a focused card; arrow keys move between cards.
+- [ ] Add, rename, move and delete stages from the board; a stage with tasks cannot be deleted.
+- [ ] Editing the note in the Markdown view updates an open board at once; renaming the note keeps the board tab and its AI settings.
+- [ ] The label bar filters cards, **All** clears it, new tasks get the filter's labels, and the filter survives a restart.
 
 ## AI access over MCP (desktop)
 
@@ -91,7 +88,7 @@ Use a vault with several thousand notes.
 - [ ] A request without the token gets 401; one with an `Origin` header gets 403.
 - [ ] **Connect a client** shows three setups with the current token; Claude Code connects with the command from the first one; `list_projects` shows only shared projects.
 - [ ] Asking the client to move a task to the next stage moves the card on an open board and adds an entry to the panel log.
-- [ ] **Undo** in the panel restores the previous status; a task moved again in between is not undone.
+- [ ] **Undo** in the panel moves the task back to its stage and place; a task moved again in between is not undone.
 - [ ] With **Ask before applying AI changes** on, a confirmation appears; Cancel leaves the note unchanged and the client gets an error.
 - [ ] With **AI may work on tasks tagged** set to `#ai`, the client sees only `#ai` tasks (also `#ai/x`); moving an untagged task fails; tagged cards show the bot icon; clearing the field makes every task available again.
 - [ ] Choosing a port that is in use shows the error in settings and the panel.

@@ -39,9 +39,9 @@ export function showCollectionMenu(
 	);
 	menu.addItem((item) =>
 		item
-			.setTitle('Open as board')
+			.setTitle('New board')
 			.setIcon('kanban')
-			.onClick(() => void actions.openBoard(path)),
+			.onClick(() => void actions.createBoard(path)),
 	);
 	menu.addItem((item) =>
 		item

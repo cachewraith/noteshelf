@@ -8,7 +8,7 @@ import {
 	type SettingGroupItem,
 } from 'obsidian';
 import { formatLabelList, parseLabelList } from '../board/labels';
-import { formatColumnList, isValidPropertyName, parseColumnList } from '../board/stages';
+import { formatColumnList, parseColumnList } from '../board/stages';
 import { SORT_LABELS } from '../components/ContextMenu';
 import { RECENT_LIMIT_MAX, RECENT_LIMIT_MIN } from '../constants';
 import type { NoteShelfContext } from '../context';
@@ -32,13 +32,6 @@ type BooleanKey = {
 	[K in SettingsKey]: NoteShelfSettings[K] extends boolean ? K : never;
 }[SettingsKey];
 
-/** Settings whose changes add, remove or show other settings. */
-const STRUCTURAL_KEYS: ReadonlySet<SettingsKey> = new Set([
-	'boards',
-	'mcpEnabled',
-	'defaultSection',
-]);
-
 function toggle(key: BooleanKey, name: string, desc: string): SettingDefinition {
 	return { name, desc, control: { type: 'toggle', key } };
 }
@@ -54,14 +47,29 @@ export class NoteShelfSettingsTab extends PluginSettingTab {
 		private readonly plugin: Plugin & NoteShelfContext,
 	) {
 		super(app, plugin);
-		// Keep the board list, conditional settings and search index current.
+		// Conditional settings follow the values they depend on without a re-render,
+		// so fields keep their focus while the user types.
+		plugin.register(plugin.settingsStore.onChange(() => this.refreshDomState()));
+		// The board list is rebuilt only when board notes are added, removed or renamed.
 		plugin.register(
-			plugin.settingsStore.onChange((keys) => {
-				if ([...keys].some((key) => STRUCTURAL_KEYS.has(key))) this.update();
-				else this.refreshDomState();
+			plugin.onDataChanged(() => {
+				const signature = this.boardSignature();
+				if (signature !== this.lastBoards) {
+					this.lastBoards = signature;
+					this.update();
+				}
 			}),
 		);
 		plugin.register(plugin.mcp.onChange(() => this.refreshDomState()));
+	}
+
+	private lastBoards = '';
+
+	private boardSignature(): string {
+		return this.plugin.boards
+			.getBoardFiles()
+			.map((file) => file.path)
+			.join('\u0000');
 	}
 
 	private get value(): Readonly<NoteShelfSettings> {
@@ -86,10 +94,6 @@ export class NoteShelfSettingsTab extends PluginSettingTab {
 				const result = typeof value === 'string' ? parseColumnList(value) : null;
 				return result?.ok ? { defaultColumns: result.columns } : null;
 			}
-			case 'statusProperty':
-				return typeof value === 'string' && isValidPropertyName(value)
-					? { statusProperty: value.trim() }
-					: null;
 			case 'defaultCollection':
 				return typeof value === 'string'
 					? { defaultCollection: normalizeFolderPath(value) }
@@ -292,21 +296,23 @@ export class NoteShelfSettingsTab extends PluginSettingTab {
 			heading: 'Boards',
 			items: [
 				{
-					name: 'Status property',
-					desc: "Frontmatter property that holds a task's stage. Moving a card changes only this property.",
+					name: 'Open tasks in',
+					desc: 'What clicking a card does. Hold Ctrl (Cmd on macOS) while clicking for the other one.',
+					aliases: ['task', 'popup', 'card'],
 					control: {
-						type: 'text',
-						key: 'statusProperty',
-						placeholder: 'status',
-						validate: (value) =>
-							isValidPropertyName(value)
-								? undefined
-								: 'Enter a property name such as status.',
+						type: 'dropdown',
+						key: 'taskOpenMode',
+						options: { popup: 'A popup', editor: 'The editor, at the task' },
 					},
 				},
+				toggle(
+					'openBoardsAsBoards',
+					'Open board notes as boards',
+					'When you open a board note, show it as a board. Turn off to open board notes in the editor and switch with “Switch between board and Markdown”.',
+				),
 				{
 					name: 'Default stages',
-					desc: 'Stages for new boards, separated by commas. Each board can change its own.',
+					desc: 'Stages for new boards, separated by commas. Each board note can change its own headings.',
 					control: {
 						type: 'text',
 						key: 'defaultColumns',
@@ -320,37 +326,32 @@ export class NoteShelfSettingsTab extends PluginSettingTab {
 		};
 	}
 
-	/** One row per board: AI labels, sharing and a shortcut to open it. Deleting keeps the notes. */
+	/** One row per board note: AI labels, sharing and a shortcut to open it. */
 	private boardList(): SettingDefinitionItem {
-		const paths = Object.keys(this.value.boards).sort((a, b) => a.localeCompare(b));
+		const files = this.plugin.boards.getBoardFiles();
 		return {
 			type: 'list',
 			id: 'board-list',
 			heading: 'Your boards',
-			emptyState: 'No boards yet. Right-click a collection and choose “Open as board”.',
-			onDelete: (index) => {
-				const path = paths[index];
-				if (path !== undefined) this.plugin.boards.removeBoard(path);
-			},
-			items: paths.map((path): SettingGroupItem => this.boardRow(path)),
+			emptyState:
+				'No boards yet. Run “NoteShelf: Create board”, or right-click a collection and choose “New board”.',
+			items: files.map((file): SettingGroupItem => this.boardRow(file.path)),
 		};
 	}
 
 	private boardRow(path: string): SettingDefinition {
-		const board = this.value.boards[path];
+		const board = this.plugin.boards.getConfig(path);
 		return {
 			id: `board:${path}`,
 			name: path,
-			desc: board
-				? `${formatColumnList(board.columns)}${board.shareWithAi ? ' · Shared with AI' : ''}`
-				: '',
+			desc: 'AI labels (the tasks an AI may work on; empty means all), and whether AI clients can see this board.',
 			aliases: ['board', 'kanban', 'project'],
 			render: (setting) => {
 				setting
 					.addText((text) =>
 						text
 							.setPlaceholder('AI labels, e.g. #ai')
-							.setValue(formatLabelList(board?.aiLabels ?? []))
+							.setValue(formatLabelList(board.aiLabels))
 							.onChange((value) => {
 								const result = parseLabelList(value);
 								if (result.ok) this.plugin.boards.setAiLabels(path, result.labels);
@@ -359,7 +360,7 @@ export class NoteShelfSettingsTab extends PluginSettingTab {
 					.addToggle((control) =>
 						control
 							.setTooltip('Share with AI')
-							.setValue(board?.shareWithAi ?? false)
+							.setValue(board.shareWithAi)
 							.onChange((value) => this.plugin.boards.setShareWithAi(path, value)),
 					)
 					.addExtraButton((button) =>

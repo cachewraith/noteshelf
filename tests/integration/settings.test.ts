@@ -129,7 +129,7 @@ describe('settings tab', () => {
 		expect(harness.plugin.settingsStore.value.openMode).toBe('new-tab');
 
 		const stages = tab.row('Default stages').components[0] as { inputEl: HTMLInputElement };
-		expect(stages.inputEl.value).toBe('Backlog, To do, In progress, Review, Done');
+		expect(stages.inputEl.value).toBe('To do, In progress, Done');
 		typeInto(stages.inputEl, 'Ideas, Doing, Done');
 		expect(harness.plugin.settingsStore.value.defaultColumns).toEqual([
 			'Ideas',
@@ -146,11 +146,10 @@ describe('settings tab', () => {
 			'Done',
 		]);
 
-		const property = tab.row('Status property').components[0] as { inputEl: HTMLInputElement };
-		typeInto(property.inputEl, 'bad:name');
-		expect(harness.plugin.settingsStore.value.statusProperty).toBe('status');
-		typeInto(property.inputEl, 'stage');
-		expect(harness.plugin.settingsStore.value.statusProperty).toBe('stage');
+		(tab.row('Open tasks in').components[0] as { select(v: string): void }).select('editor');
+		expect(harness.plugin.settingsStore.value.taskOpenMode).toBe('editor');
+		(tab.row('Open board notes as boards').components[0] as { toggle(): void }).toggle();
+		expect(harness.plugin.settingsStore.value.openBoardsAsBoards).toBe(false);
 	});
 
 	it('shows the default collection only when it is used', async () => {
@@ -163,34 +162,39 @@ describe('settings tab', () => {
 		expect(harness.plugin.settingsStore.value.defaultCollection).toBe('Work');
 	});
 
-	it('lists boards, edits their AI settings and removes them without touching notes', async () => {
-		const harness = await setup({ 'P/a.md': '---\nstatus: Done\n---\n' });
-		expect(render(harness).emptyStates[0]).toContain('No boards yet');
-		harness.plugin.boards.ensureBoard('P');
+	it('lists board notes and edits their AI settings', async () => {
+		const boardNote = '---\nnoteshelf-board: true\n---\n\n## To do\n';
+		expect(render(await setup()).emptyStates[0]).toContain('No boards yet');
+		const harness = await setup({ 'P/Board.md': boardNote, 'P/Other.md': 'not a board' });
 		const tab = render(harness);
-		const row = tab.row('P');
-		(row.components[0] as { inputEl: HTMLInputElement }).inputEl.value = '#ai';
-		(row.components[0] as { inputEl: HTMLInputElement }).inputEl.dispatchEvent(
-			new Event('input'),
-		);
+		expect(tab.names()).toContain('P/Board.md');
+		expect(tab.names()).not.toContain('P/Other.md');
+		const row = tab.row('P/Board.md');
+		const labels = (row.components[0] as { inputEl: HTMLInputElement }).inputEl;
+		labels.value = '#ai';
+		labels.dispatchEvent(new Event('input'));
 		(row.components[1] as { toggle(): void }).toggle();
-		expect(harness.plugin.settingsStore.value.boards.P).toMatchObject({
+		expect(harness.plugin.settingsStore.value.boards['P/Board.md']).toEqual({
 			shareWithAi: true,
 			aiLabels: ['ai'],
 		});
-		tab.deleteFromList('Your boards', 0);
-		expect(harness.plugin.settingsStore.value.boards).toEqual({});
-		expect(harness.app.vault.peek('P/a.md')).toBe('---\nstatus: Done\n---\n');
 	});
 
-	it('updates the tab when boards or conditional settings change', async () => {
+	it('rebuilds the tab only when board notes come or go, so fields keep focus', async () => {
 		const harness = await setup({ 'P/a.md': '' });
 		const tab = tabOf(harness) as unknown as { updateCount: number; refreshCount: number };
 		const updates = tab.updateCount;
-		harness.plugin.boards.ensureBoard('P');
-		expect(tab.updateCount).toBe(updates + 1);
-		harness.plugin.settingsStore.update({ compactMode: true });
+		harness.plugin.settingsStore.update({ compactMode: true, boards: {} });
 		expect(tab.refreshCount).toBeGreaterThan(0);
+		expect(tab.updateCount).toBe(updates);
+		await harness.app.vault.create('P/Board.md', '---\nnoteshelf-board: true\n---\n');
+		await settle();
+		expect(tab.updateCount).toBe(updates + 1);
+		await harness.app.vault.modify(
+			harness.app.vault.getFileByPath('P/Board.md') as never,
+			'---\nnoteshelf-board: true\n---\n\n## A\n',
+		);
+		await settle();
 		expect(tab.updateCount).toBe(updates + 1);
 	});
 
@@ -245,10 +249,10 @@ describe('settings tab', () => {
 
 	it('resets preferences after confirmation and keeps pins and boards', async () => {
 		const harness = await setup(
-			{ 'a.md': '', 'P/b.md': '' },
+			{ 'a.md': '', 'P/Board.md': '---\nnoteshelf-board: true\n---\n' },
 			{ compactMode: true, pinnedPaths: ['a.md'] },
 		);
-		harness.plugin.boards.ensureBoard('P');
+		harness.plugin.boards.setShareWithAi('P/Board.md', true);
 		const tab = render(harness);
 		click(tab.row('Reset settings').settingEl);
 		await settle(5);
@@ -260,6 +264,6 @@ describe('settings tab', () => {
 		await settle(5);
 		expect(harness.plugin.settingsStore.value.compactMode).toBe(false);
 		expect(harness.plugin.settingsStore.value.pinnedPaths).toEqual(['a.md']);
-		expect(Object.keys(harness.plugin.settingsStore.value.boards)).toEqual(['P']);
+		expect(Object.keys(harness.plugin.settingsStore.value.boards)).toEqual(['P/Board.md']);
 	});
 });

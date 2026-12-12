@@ -106,58 +106,46 @@ describe('validateItemName', () => {
 
 describe('board and MCP settings', () => {
 	it('keeps AI access off with safe defaults', () => {
-		const settings = validateSettings({});
-		expect(settings).toMatchObject({
+		expect(validateSettings({})).toMatchObject({
 			mcpEnabled: false,
 			mcpPort: 27185,
 			mcpToken: '',
 			mcpRequireApproval: false,
-			statusProperty: 'status',
+			defaultColumns: ['To do', 'In progress', 'Done'],
+			taskOpenMode: 'popup',
+			openBoardsAsBoards: true,
 			boards: {},
 		});
 	});
 
-	it('validates boards, ports, tokens and the status property', () => {
+	it('validates boards, ports, tokens and board options', () => {
 		const result = validateSettings({
 			boards: {
-				'/Projects/Web/': {
-					columns: ['A', ' B '],
+				'/Projects/Web/Board.md': {
 					shareWithAi: true,
 					aiLabels: ['#ai', 'AI', 'ready/now', 3],
 				},
-				Bad: { columns: ['A'], aiLabels: ['no good!'] },
-				Broken: { columns: [], shareWithAi: 'yes' },
-				'': { columns: ['A'] },
-				Other: 'nope',
+				'Bad.md': { aiLabels: ['no good!'] },
+				// Folder entries come from NoteShelf 1.1 and are dropped.
+				'Projects/Web': { columns: ['A'], shareWithAi: true },
+				'': { shareWithAi: true },
+				'Other.md': 'nope',
 			},
 			mcpPort: 80,
 			mcpToken: 'short',
-			statusProperty: 'bad:name',
 			defaultColumns: ['X', 'x'],
+			taskOpenMode: 'window',
+			openBoardsAsBoards: 'yes',
 		});
 		expect(result.boards).toEqual({
-			'Projects/Web': {
-				columns: ['A', 'B'],
-				shareWithAi: true,
-				aiLabels: ['ai', 'ready/now'],
-			},
-			Bad: { columns: ['A'], shareWithAi: false, aiLabels: [] },
-			Broken: {
-				columns: ['Backlog', 'To do', 'In progress', 'Review', 'Done'],
-				shareWithAi: false,
-				aiLabels: [],
-			},
+			'Projects/Web/Board.md': { shareWithAi: true, aiLabels: ['ai', 'ready/now'] },
+			'Bad.md': { shareWithAi: false, aiLabels: [] },
 		});
 		expect(result.mcpPort).toBe(1024);
 		expect(result.mcpToken).toBe('');
-		expect(result.statusProperty).toBe('status');
-		expect(result.defaultColumns).toEqual([
-			'Backlog',
-			'To do',
-			'In progress',
-			'Review',
-			'Done',
-		]);
+		expect(result.defaultColumns).toEqual(['To do', 'In progress', 'Done']);
+		expect(result.taskOpenMode).toBe('popup');
+		expect(result.openBoardsAsBoards).toBe(true);
 		expect(validateSettings({ mcpToken: 'f'.repeat(64) }).mcpToken).toBe('f'.repeat(64));
 	});
 });

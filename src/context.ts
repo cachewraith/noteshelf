@@ -1,4 +1,4 @@
-import type { App } from 'obsidian';
+import type { App, TFile, WorkspaceLeaf } from 'obsidian';
 import type { ActivityLog } from './ai/ActivityLog';
 import type { AiTaskService } from './ai/AiTaskService';
 import type { McpController } from './mcp/McpController';
@@ -34,8 +34,16 @@ export interface NoteShelfContext {
 	refresh(): void;
 	/** Drops the search index and preview cache. */
 	rebuildSearchIndex(): void;
-	/** Opens (or reveals) the board of a collection in the main area. */
+	/** Opens (or reveals) a board note as a board in the main area. */
 	openBoard(path: string): Promise<void>;
+	/** Creates an empty board note in a folder and opens it. */
+	createBoard(folderPath?: string): Promise<void>;
+	/** Shows a board in the Markdown editor in the same tab. */
+	showBoardAsMarkdown(leaf: WorkspaceLeaf, file: TFile): void;
+	/** Opens a board note in the editor in a new tab, at a line. */
+	openBoardInEditor(file: TFile, line: number): Promise<void>;
+	/** Marks a note as a board by adding the board property. */
+	convertToBoard(file: TFile): Promise<void>;
 	/** Opens the AI context panel in the right sidebar. */
 	openAiPanel(): Promise<void>;
 	/** Project of the board the user worked with last, shown in the AI panel. */

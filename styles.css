@@ -1655,3 +1655,102 @@ body.is-mobile .noteshelf-card-drill.clickable-icon {
 	font-size: var(--ns-font-meta);
 	resize: vertical;
 }
+
+/* Task cards from checkboxes ---------------------------------------- */
+
+.noteshelf-board-card-top {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--ns-space-2);
+}
+
+.noteshelf-board-card-check {
+	display: flex;
+	flex: 0 0 auto;
+	margin-top: 1px;
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-board-card-check .svg-icon {
+	width: 15px;
+	height: 15px;
+}
+
+.noteshelf-board-card.is-done .noteshelf-board-card-check {
+	color: var(--ns-accent);
+}
+
+.noteshelf-board-card.is-done .noteshelf-board-card-title {
+	color: var(--ns-text-muted);
+	text-decoration: line-through;
+}
+
+.noteshelf-board-card-top .noteshelf-board-card-title {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.noteshelf-board-card.is-drop-before {
+	box-shadow:
+		var(--ns-card-shadow),
+		0 -3px 0 0 var(--ns-accent);
+}
+
+.noteshelf-board-view .noteshelf-board-add-stage {
+	display: flex;
+	flex: 0 0 200px;
+	align-items: center;
+	justify-content: center;
+	gap: var(--ns-space-1);
+	height: 44px;
+	border: 1px dashed var(--ns-separator);
+	border-radius: var(--ns-radius-card);
+	background-color: transparent;
+	box-shadow: none;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	cursor: pointer;
+}
+
+.noteshelf-board-view .noteshelf-board-add-stage:hover {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-board-add-stage .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+/* Task popup ---------------------------------------------------------- */
+
+.noteshelf-task-modal .noteshelf-task-title {
+	width: 100%;
+	font-size: var(--ns-font-title);
+	font-weight: 600;
+	resize: vertical;
+}
+
+.noteshelf-task-notes-label {
+	margin-top: var(--ns-space-3);
+	margin-bottom: var(--ns-space-1);
+	font-size: var(--ns-font-body);
+	font-weight: 600;
+}
+
+.noteshelf-task-modal .noteshelf-task-notes {
+	width: 100%;
+	font-family: var(--font-monospace);
+	font-size: var(--ns-font-meta);
+	resize: vertical;
+}
+
+.noteshelf-task-buttons .setting-item-control {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--ns-space-2);
+}
+
+.noteshelf-task-buttons .setting-item-control > button:first-child {
+	margin-right: auto;
+}

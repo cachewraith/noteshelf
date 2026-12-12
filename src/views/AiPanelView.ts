@@ -5,10 +5,15 @@ import { createIconButton } from '../components/Header';
 import { AI_PANEL_ICON, VIEW_TYPE_AI_PANEL } from '../constants';
 import type { NoteShelfContext } from '../context';
 import { ClientSetupModal } from '../modals/ClientSetupModal';
+import type { Board } from '../services/BoardService';
 import type { McpStatus } from '../mcp/McpController';
 import { UserFacingError } from '../services/VaultService';
 import { formatFullDate, formatNoteDate } from '../utils/date';
 import { lastSegment } from '../utils/path';
+
+function plural(count: number, singular: string, pluralForm: string): string {
+	return `${count.toLocaleString()} ${count === 1 ? singular : pluralForm}`;
+}
 
 const STATE_LABELS: Record<ActivityState, string> = {
 	applied: 'Applied',
@@ -44,6 +49,8 @@ function connectionText(status: McpStatus, endpoint: string): { label: string; d
  */
 export class AiPanelView extends ItemView {
 	private frame: number | null = null;
+	private renderRun = 0;
+	private board: Board | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -79,7 +86,7 @@ export class AiPanelView extends ItemView {
 		);
 		// Keeps “last request” times current.
 		this.registerInterval(window.setInterval(() => this.schedule(), 30_000));
-		this.render();
+		await this.render();
 	}
 
 	override async onClose(): Promise<void> {
@@ -92,11 +99,18 @@ export class AiPanelView extends ItemView {
 		if (this.frame !== null) return;
 		this.frame = window.requestAnimationFrame(() => {
 			this.frame = null;
-			this.render();
+			void this.render();
 		});
 	}
 
-	render(): void {
+	/** Reads the active board note, then renders. Overlapping renders keep the latest. */
+	async render(): Promise<void> {
+		const run = ++this.renderRun;
+		const path = this.ctx.getActiveBoard();
+		const file = path === null ? null : this.ctx.boards.getBoardFile(path);
+		const board = file ? await this.ctx.boards.read(file) : null;
+		if (run !== this.renderRun) return;
+		this.board = board;
 		const root = this.contentEl;
 		root.empty();
 		const header = root.createDiv({ cls: 'noteshelf-ai-header' });
@@ -113,18 +127,17 @@ export class AiPanelView extends ItemView {
 	}
 
 	private renderProject(root: HTMLElement): void {
-		const section = this.section(root, 'Project');
-		const path = this.ctx.getActiveBoard();
-		const board = path === null ? null : this.ctx.boards.getBoard(path);
+		const section = this.section(root, 'Board');
+		const board = this.board;
 		if (!board) {
 			section.createDiv({
 				cls: 'noteshelf-ai-muted',
-				text: 'Open a board to see what is shared. Right-click a collection and choose “Open as board”.',
+				text: 'Open a board to see what is shared. Create one with “NoteShelf: Create board”.',
 			});
 			return;
 		}
 		const name = section.createDiv({ cls: 'noteshelf-ai-project' });
-		setIcon(name.createSpan({ cls: 'noteshelf-ai-project-icon' }), 'folder');
+		setIcon(name.createSpan({ cls: 'noteshelf-ai-project-icon' }), 'kanban');
 		name.createSpan({ text: board.name });
 		section.createDiv({ cls: 'noteshelf-ai-muted', text: board.path });
 
@@ -132,7 +145,7 @@ export class AiPanelView extends ItemView {
 		const toggle = section.createEl('label', { cls: 'noteshelf-ai-share' });
 		const checkbox = toggle.createEl('input', { type: 'checkbox' });
 		checkbox.checked = shared;
-		toggle.appendText('Share this project with AI');
+		toggle.appendText('Share this board with AI');
 		checkbox.addEventListener('change', () => {
 			try {
 				this.ctx.boards.setShareWithAi(board.path, checkbox.checked);
@@ -144,24 +157,21 @@ export class AiPanelView extends ItemView {
 		this.renderLabels(section, board.path, board.config.aiLabels);
 
 		const labels = board.config.aiLabels;
-		const tasks = board.columns.reduce(
-			(sum, column) =>
-				sum +
-				column.tasks.filter((task) => this.ctx.boards.isAiEligible(task.file, board.config))
-					.length,
-			0,
-		);
-		const total = board.columns.reduce((sum, column) => sum + column.tasks.length, 0);
+		const all = board.parsed.columns.flatMap((column) => column.tasks);
+		const tasks = all.filter((task) => this.ctx.boards.isAiEligible(task, board.config)).length;
+		const total = all.length;
 		const list = section.createEl('ul', { cls: 'noteshelf-ai-shared' });
 		if (shared) {
 			list.createEl('li', {
 				text:
 					labels.length === 0
-						? `All ${tasks.toLocaleString()} task ${tasks === 1 ? 'note' : 'notes'} in “${board.name}”: titles, contents, tags and frontmatter`
-						: `${tasks.toLocaleString()} of ${total.toLocaleString()} task notes, the ones tagged ${formatLabelList(labels)}: titles, contents, tags and frontmatter`,
+						? `All ${plural(tasks, 'task', 'tasks')} on “${board.name}”: text, labels and notes`
+						: `${tasks.toLocaleString()} of ${plural(total, 'task', 'tasks')}, the ones labelled ${formatLabelList(labels)}: text, labels and notes`,
 			});
-			list.createEl('li', { text: `Stages: ${board.config.columns.join(' → ')}` });
-			list.createEl('li', { text: 'The AI activity log for this project' });
+			list.createEl('li', {
+				text: `Stages: ${board.parsed.columns.map((column) => column.name).join(' → ')}`,
+			});
+			list.createEl('li', { text: 'The AI activity log for this board' });
 			list.createEl('li', {
 				text: this.ctx.settingsStore.value.mcpRequireApproval
 					? 'Changes wait for your approval'
@@ -169,7 +179,7 @@ export class AiPanelView extends ItemView {
 			});
 		} else {
 			list.createEl('li', {
-				text: 'Not shared. AI clients cannot see or change this project.',
+				text: 'Not shared. AI clients cannot see or change this board.',
 			});
 		}
 	}
@@ -178,7 +188,10 @@ export class AiPanelView extends ItemView {
 	private renderLabels(section: HTMLElement, path: string, labels: readonly string[]): void {
 		const helpId = `noteshelf-ai-labels-${Math.random().toString(36).slice(2, 8)}`;
 		const field = section.createEl('label', { cls: 'noteshelf-ai-labels' });
-		field.createSpan({ cls: 'noteshelf-ai-labels-name', text: 'AI may work on tasks tagged' });
+		field.createSpan({
+			cls: 'noteshelf-ai-labels-name',
+			text: 'AI may work on tasks labelled',
+		});
 		const input = field.createEl('input', {
 			type: 'text',
 			value: formatLabelList(labels),

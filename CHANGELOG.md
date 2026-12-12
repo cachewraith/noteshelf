@@ -5,6 +5,25 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [Unreleased]
+
+### Changed
+
+- **Boards are now single notes.** A board is one Markdown note: its `##` headings are the stages and the checkboxes under them are the tasks, with indented lines as notes and `#tags` as labels. Switching to the Markdown view shows exactly that text. Folders are no longer shown as boards, and notes in a folder never become tasks.
+- **Create board** (command, collection menu and File Explorer folder menu) creates a new, empty board note, even in a folder that already has notes.
+- Clicking a task opens it in a popup to edit its text, stage, done state, labels and notes, or in the editor at the task's line. Choose the default under **Open tasks in**; Ctrl/Cmd-click does the other, and the card menu offers both.
+- Board notes open as boards. **Switch between board and Markdown** (command, and a button on the board) changes the current tab, and a tab switched to Markdown stays there.
+- Stages are added, renamed, reordered and deleted on the board itself, and tasks can be reordered by dropping them onto another card. Moving a task into the last stage ticks it.
+- MCP tools identify boards by the path of their note and tasks by an id from `get_board`. `create_task` adds a checkbox task, and `add_task_note` adds a dated line under the task.
+
+### Removed
+
+- Folder boards and the **Status property** setting. Board settings saved for folders by 1.1.0 are dropped; the notes themselves are not changed.
+
+### Fixed
+
+- Typing in a board's AI labels field in settings no longer loses focus after each character.
+
 ## [1.1.0] - 2026-12-12
 
 ### Changed

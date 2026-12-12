@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ActivityLog, ACTIVITY_LOG_LIMIT } from '../../src/ai/ActivityLog';
-import { buildNoteBlock, formatStamp, requireString } from '../../src/ai/AiTaskService';
+import { formatStamp, noteLine, requireString } from '../../src/ai/AiTaskService';
 import { claudeCodeCommand, httpClientConfig, stdioBridgeConfig } from '../../src/mcp/clientConfig';
 import { safeEqual, vetRequest } from '../../src/mcp/httpTransport';
 
@@ -10,7 +10,14 @@ describe('ActivityLog', () => {
 		summary: 'Moved',
 		project: 'P',
 		state: 'applied' as const,
-		undo: { kind: 'status' as const, path, previous: null, applied: 'Done' },
+		undo: {
+			kind: 'move' as const,
+			path,
+			task: 't1',
+			from: 'To do',
+			to: 'Done',
+			beforeId: null,
+		},
 	});
 
 	it('keeps the newest entries first and caps the log', () => {
@@ -44,14 +51,12 @@ describe('ActivityLog', () => {
 });
 
 describe('AI note helpers', () => {
-	it('formats timestamps and separates the callout from existing text', () => {
+	it('formats timestamps and keeps AI notes on one line', () => {
 		const stamp = formatStamp(new Date(2026, 0, 2, 3, 4));
 		expect(stamp).toBe('2026-01-02 03:04');
-		expect(buildNoteBlock('', 'Hi', stamp)).toBe(`> [!note] AI note · ${stamp}\n> Hi\n`);
-		expect(buildNoteBlock('text\n', 'a\r\nb', stamp)).toBe(
-			`\n> [!note] AI note · ${stamp}\n> a\n> b\n`,
+		expect(noteLine(' Found it:\r\n the cookie ', stamp)).toBe(
+			'AI note (2026-01-02 03:04): Found it: the cookie',
 		);
-		expect(buildNoteBlock('text', 'a', stamp)).toBe(`\n\n> [!note] AI note · ${stamp}\n> a\n`);
 	});
 
 	it('validates string arguments', () => {

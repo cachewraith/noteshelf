@@ -1,18 +1,28 @@
-import { getAllTags, type MetadataCache, type TFile } from 'obsidian';
 import { formatLabelList } from '../board/labels';
-import { matchStage, parseStatus } from '../board/stages';
+import {
+	addTask,
+	appendTaskNote,
+	composeText,
+	deleteTask,
+	findTask,
+	moveTask,
+	parseBoard,
+	removeTaskNoteLine,
+	type BoardTask,
+	type ParsedBoard,
+} from '../board/markdownBoard';
+import { matchStage } from '../board/stages';
 import type { Board, BoardService } from '../services/BoardService';
-import type { NoteService } from '../services/NoteService';
-import { UserFacingError, type VaultService } from '../services/VaultService';
-import { lastSegment, normalizeFolderPath, parentPath } from '../utils/path';
+import { UserFacingError } from '../services/VaultService';
+import { normalizeFolderPath } from '../utils/path';
 import type { ActivityEntry, ActivityLog, UndoRecord } from './ActivityLog';
 
-/** Longest task body returned by get_task, in characters. */
-export const TASK_CONTENT_LIMIT = 100_000;
-/** Longest body accepted by create_task. */
-export const CREATE_CONTENT_LIMIT = 50_000;
+/** Longest task title accepted by create_task. */
+export const TASK_TITLE_LIMIT = 500;
+/** Longest notes accepted by create_task. */
+export const CREATE_NOTES_LIMIT = 20_000;
 /** Longest note accepted by add_task_note. */
-export const TASK_NOTE_LIMIT = 10_000;
+export const TASK_NOTE_LIMIT = 2_000;
 /** Longest project context returned as a resource. */
 export const CONTEXT_LIMIT = 200_000;
 
@@ -20,10 +30,7 @@ export const CONTEXT_LIMIT = 200_000;
 export type ApprovalHandler = (request: { title: string; summary: string }) => Promise<boolean>;
 
 export interface AiTaskDeps {
-	vault: VaultService;
-	metadata: MetadataCache;
 	boards: BoardService;
-	notes: NoteService;
 	log: ActivityLog;
 	/** Whether each change must be approved in Obsidian first. */
 	requiresApproval: () => boolean;
@@ -32,20 +39,22 @@ export interface AiTaskDeps {
 }
 
 export interface TaskSummary {
-	path: string;
+	id: string;
 	title: string;
+	/** The task line as written, including #labels. */
+	text: string;
+	labels: string[];
+	done: boolean;
 	stage: string;
-	/** The raw status property; null when the note has none. */
-	status: string | null;
-	tags: string[];
-	modified: string;
+	notes: string;
 }
 
 export interface ProjectSummary {
+	/** Vault path of the board note. */
 	path: string;
 	name: string;
 	stages: string[];
-	/** Tags a task needs before AI may work on it; empty means every task. */
+	/** Labels a task needs before AI may work on it; empty means every task. */
 	aiLabels: string[];
 	/** Tasks available to AI. */
 	taskCount: number;
@@ -56,20 +65,13 @@ export interface BoardSnapshot {
 	project: string;
 	name: string;
 	stages: string[];
+	aiLabels: string[];
 	columns: { stage: string; tasks: TaskSummary[] }[];
 }
 
-export interface TaskDetails extends TaskSummary {
-	project: string;
-	stages: string[];
-	created: string;
-	frontmatter: Record<string, unknown>;
-	content: string;
-	truncated: boolean;
-}
-
 export interface ChangeResult {
-	path: string;
+	project: string;
+	task: string;
 	activityId: number;
 }
 
@@ -81,28 +83,66 @@ export function formatStamp(date: Date): string {
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** Builds the callout appended by add_task_note, separated from existing text. */
-export function buildNoteBlock(existing: string, note: string, stamp: string): string {
-	const lines = note.replace(/\r\n?/g, '\n').trim().split('\n');
-	const callout = [`> [!note] AI note · ${stamp}`, ...lines.map((line) => `> ${line}`)].join(
-		'\n',
-	);
-	const separator = existing.length === 0 ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
-	return `${separator}${callout}\n`;
+/** The note line add_task_note appends under a task. */
+export function noteLine(note: string, stamp: string): string {
+	return `AI note (${stamp}): ${note.replace(/\s*\r?\n\s*/g, ' ').trim()}`;
 }
 
-function jsonSafe(value: unknown): Record<string, unknown> {
-	if (typeof value !== 'object' || value === null) return {};
-	try {
-		return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
-	} catch {
-		return {};
+/** Validates a string argument from an AI client. */
+export function requireString(
+	value: unknown,
+	name: string,
+	maxLength: number,
+	allowEmpty = false,
+): string {
+	if (typeof value !== 'string') throw new UserFacingError(`${name} must be a string.`);
+	if (!allowEmpty && value.trim().length === 0) throw new UserFacingError(`${name} is empty.`);
+	if (value.length > maxLength) {
+		throw new UserFacingError(`${name} is too long (at most ${maxLength} characters).`);
+	}
+	return value;
+}
+
+function optional(value: unknown): boolean {
+	return value === undefined || value === null || value === '';
+}
+
+/** Applies the reverse of a logged change, refusing when it would overwrite later edits. */
+function reverse(content: string, record: UndoRecord): string {
+	const board = parseBoard(content);
+	const task = findTask(board, record.task);
+	if (!task) {
+		throw new UserFacingError('The task was changed or removed since, so this was not undone.');
+	}
+	const stages = board.columns.map((column) => column.name);
+	switch (record.kind) {
+		case 'move': {
+			if (stages[task.column] !== record.to) {
+				throw new UserFacingError(
+					`“${task.title}” was moved again since, so this change was not undone.`,
+				);
+			}
+			const from = stages.indexOf(record.from);
+			if (from === -1)
+				throw new UserFacingError(`The stage “${record.from}” no longer exists.`);
+			return moveTask(content, task.id, from, { beforeId: record.beforeId });
+		}
+		case 'create':
+			if (task.notes !== record.notes.trim()) {
+				throw new UserFacingError(
+					`“${task.title}” was edited after it was created, so it was not removed.`,
+				);
+			}
+			return deleteTask(content, task.id);
+		case 'note':
+			return removeTaskNoteLine(content, task.id, record.line);
 	}
 }
 
 /**
- * Everything an AI client can do with boards. Access is limited to projects
- * the user shared, there is no way to delete or rename notes, and every change
+ * Everything an AI client can do with boards. Access is limited to board
+ * notes the user shared, and to tasks with the board's AI labels when it has
+ * any. There is no way to delete tasks or edit their text, and every change
  * is logged with what is needed to undo it.
  */
 export class AiTaskService {
@@ -112,188 +152,213 @@ export class AiTaskService {
 		this.now = deps.now ?? ((): Date => new Date());
 	}
 
-	/** Board folders the user shared with AI. */
+	/** Paths of board notes the user shared with AI. */
 	sharedProjects(): string[] {
 		const { boards } = this.deps;
-		return boards.getBoardPaths().filter((path) => boards.getConfig(path)?.shareWithAi);
+		return boards
+			.getBoardFiles()
+			.filter((file) => boards.getConfig(file.path).shareWithAi)
+			.map((file) => file.path);
 	}
 
-	listProjects(): { projects: ProjectSummary[] } {
-		return {
-			projects: this.sharedProjects().flatMap((path) => {
-				const board = this.aiBoard(path);
-				if (!board) return [];
-				const tasksPerStage: Record<string, number> = {};
-				for (const column of board.columns)
-					tasksPerStage[column.name] = column.tasks.length;
-				return [
-					{
-						path,
-						name: board.name,
-						stages: [...board.config.columns],
-						aiLabels: [...board.config.aiLabels],
-						taskCount: board.columns.reduce(
-							(sum, column) => sum + column.tasks.length,
-							0,
-						),
-						tasksPerStage,
-					},
-				];
-			}),
-		};
+	async listProjects(): Promise<{ projects: ProjectSummary[] }> {
+		const projects: ProjectSummary[] = [];
+		for (const path of this.sharedProjects()) {
+			const board = await this.readShared(path);
+			const tasksPerStage: Record<string, number> = {};
+			let taskCount = 0;
+			for (const column of board.parsed.columns) {
+				const count = this.visibleTasks(board, column.tasks).length;
+				tasksPerStage[column.name] = count;
+				taskCount += count;
+			}
+			projects.push({
+				path,
+				name: board.name,
+				stages: board.parsed.columns.map((column) => column.name),
+				aiLabels: [...board.config.aiLabels],
+				taskCount,
+				tasksPerStage,
+			});
+		}
+		return { projects };
 	}
 
-	getBoard(projectInput: unknown): BoardSnapshot {
-		const project = this.requireProject(projectInput);
-		const board = this.aiBoard(project);
-		if (!board) throw new UserFacingError(`Project “${project}” was not found.`);
+	async getBoard(projectInput: unknown): Promise<BoardSnapshot> {
+		const board = await this.readShared(this.requireProject(projectInput));
 		return {
-			project,
+			project: board.path,
 			name: board.name,
-			stages: [...board.config.columns],
-			columns: board.columns.map((column) => ({
+			stages: board.parsed.columns.map((column) => column.name),
+			aiLabels: [...board.config.aiLabels],
+			columns: board.parsed.columns.map((column) => ({
 				stage: column.name,
-				tasks: column.tasks.map((task) => this.summarize(task.file, column.name)),
+				tasks: this.visibleTasks(board, column.tasks).map((task) =>
+					this.summarize(board.parsed, task),
+				),
 			})),
 		};
 	}
 
-	async getTask(taskInput: unknown): Promise<TaskDetails> {
-		const { file, project } = this.requireTask(taskInput);
-		const stages = this.stagesOf(project);
-		const content = await this.deps.vault.cachedRead(file);
-		const truncated = content.length > TASK_CONTENT_LIMIT;
+	async getTask(
+		projectInput: unknown,
+		taskInput: unknown,
+	): Promise<TaskSummary & { project: string; stages: string[] }> {
+		const { board, task } = await this.requireTask(projectInput, taskInput);
 		return {
-			...this.summarize(file, this.deps.boards.columnOf(file, stages)),
-			project,
-			stages,
-			created: new Date(file.stat.ctime).toISOString(),
-			frontmatter: jsonSafe(this.deps.metadata.getFileCache(file)?.frontmatter),
-			content: truncated ? content.slice(0, TASK_CONTENT_LIMIT) : content,
-			truncated,
+			...this.summarize(board.parsed, task),
+			project: board.path,
+			stages: board.parsed.columns.map((column) => column.name),
 		};
 	}
 
 	/** Moves a task to a named stage, or one step forward or back when no stage is given. */
 	async moveTask(
+		projectInput: unknown,
 		taskInput: unknown,
 		stageInput: unknown,
 		directionInput: unknown,
 	): Promise<ChangeResult & { from: string; to: string }> {
-		const { file, project } = this.requireTask(taskInput);
-		const stages = this.stagesOf(project);
-		const from = this.deps.boards.columnOf(file, stages);
-		let target: string;
-		if (stageInput !== undefined && stageInput !== null && stageInput !== '') {
-			target = requireString(stageInput, 'stage', 100);
+		const { board, task } = await this.requireTask(projectInput, taskInput);
+		const stages = board.parsed.columns.map((column) => column.name);
+		const from = stages[task.column] ?? '';
+		let toIndex: number;
+		if (!optional(stageInput)) {
+			const name = matchStage(stages, requireString(stageInput, 'stage', 100));
+			if (name === null) {
+				throw new UserFacingError(
+					`“${String(stageInput)}” is not a stage of this board. Stages: ${stages.join(', ')}.`,
+				);
+			}
+			toIndex = stages.indexOf(name);
 		} else {
 			const direction = directionInput ?? 'next';
 			if (direction !== 'next' && direction !== 'previous') {
 				throw new UserFacingError('direction must be "next" or "previous".');
 			}
-			const next = this.deps.boards.adjacentStage(file, direction === 'next' ? 1 : -1);
-			if (next === null) {
+			toIndex = task.column + (direction === 'next' ? 1 : -1);
+			if (toIndex < 0 || toIndex >= stages.length) {
 				throw new UserFacingError(
-					`“${file.basename}” is already in the ${direction === 'next' ? 'last' : 'first'} stage (${from}).`,
+					`“${task.title}” is already in the ${direction === 'next' ? 'last' : 'first'} stage (${from}).`,
 				);
 			}
-			target = next;
 		}
-		const summary = `Move “${file.basename}”: ${from} → ${target}`;
-		let to = target;
-		const entry = await this.applyChange('move_task', project, summary, async () => {
-			const change = await this.deps.boards.moveTask(file, target);
-			to = change.next;
-			return {
-				undo: {
-					kind: 'status',
-					path: file.path,
-					previous: change.previous,
-					applied: change.next,
-				},
-				summary: `Moved “${file.basename}”: ${from} → ${change.next}`,
-			};
-		});
-		return { path: file.path, from, to, activityId: entry.id };
+		const to = stages[toIndex] ?? '';
+		const column = board.parsed.columns[task.column];
+		const next = column?.tasks[column.tasks.indexOf(task) + 1] ?? null;
+		const entry = await this.applyChange(
+			'move_task',
+			board.path,
+			`Move “${task.title}”: ${from} → ${to}`,
+			async () => {
+				await this.deps.boards.edit(board.file, (content) =>
+					moveTask(content, task.id, toIndex),
+				);
+				return {
+					undo: {
+						kind: 'move',
+						path: board.path,
+						task: task.id,
+						from,
+						to,
+						beforeId: next?.id ?? null,
+					},
+					summary: `Moved “${task.title}”: ${from} → ${to}`,
+				};
+			},
+		);
+		return { project: board.path, task: task.id, from, to, activityId: entry.id };
 	}
 
 	async createTask(
 		projectInput: unknown,
 		titleInput: unknown,
 		stageInput: unknown,
-		contentInput: unknown,
+		notesInput: unknown,
 	): Promise<ChangeResult & { stage: string }> {
-		const project = this.requireProject(projectInput);
-		const stages = this.stagesOf(project);
+		const board = await this.readShared(this.requireProject(projectInput));
+		const stages = board.parsed.columns.map((column) => column.name);
+		if (stages.length === 0) throw new UserFacingError('This board has no stages yet.');
+		const title = requireString(titleInput, 'title', TASK_TITLE_LIMIT).trim();
+		const stage = optional(stageInput)
+			? (stages[0] ?? '')
+			: matchStage(stages, requireString(stageInput, 'stage', 100));
+		if (stage === null) {
+			throw new UserFacingError(
+				`“${String(stageInput)}” is not a stage of this board. Stages: ${stages.join(', ')}.`,
+			);
+		}
+		const notes = optional(notesInput)
+			? ''
+			: requireString(notesInput, 'notes', CREATE_NOTES_LIMIT, true).trim();
 		// A new task gets the board's first AI label so the AI can keep working on it.
-		const label = this.deps.boards.getConfig(project)?.aiLabels[0];
-		const title = requireString(titleInput, 'title', 200);
-		const stage =
-			stageInput === undefined || stageInput === null || stageInput === ''
-				? (stages[0] ?? '')
-				: requireString(stageInput, 'stage', 100);
-		const content =
-			contentInput === undefined || contentInput === null
-				? ''
-				: requireString(contentInput, 'content', CREATE_CONTENT_LIMIT, true);
-		let path = '';
+		const label = board.config.aiLabels[0];
+		const tags = (title.match(/#[\p{L}\p{N}_/-]+/gu) ?? []).map((tag) =>
+			tag.slice(1).toLocaleLowerCase(),
+		);
+		const text =
+			label !== undefined && !tags.includes(label.toLocaleLowerCase())
+				? composeText(title, [label])
+				: title;
+		const column = stages.indexOf(stage);
+		let taskId = '';
 		const entry = await this.applyChange(
 			'create_task',
-			project,
-			`Create “${title}” in ${lastSegment(project)} (${stage})`,
+			board.path,
+			`Create “${title}” in ${board.name} (${stage})`,
 			async () => {
-				const file = await this.deps.boards.createTask(
-					project,
-					title,
-					stage,
-					content,
-					label === undefined ? [] : [label],
+				const updated = await this.deps.boards.edit(board.file, (content) =>
+					addTask(content, column, { text, notes }),
 				);
-				path = file.path;
-				const written = await this.deps.vault.cachedRead(file);
+				const created = [...(parseBoard(updated).columns[column]?.tasks ?? [])]
+					.reverse()
+					.find((task) => task.text === text);
+				taskId = created?.id ?? '';
 				return {
-					undo: { kind: 'create', path: file.path, content: written },
-					summary: `Created “${file.basename}” in ${lastSegment(project)} (${stage})`,
+					undo: { kind: 'create', path: board.path, task: taskId, notes },
+					summary: `Created “${title}” in ${board.name} (${stage})`,
 				};
 			},
 		);
-		return { path, stage: matchStage(stages, stage) ?? stage, activityId: entry.id };
+		return { project: board.path, task: taskId, stage, activityId: entry.id };
 	}
 
-	async addTaskNote(taskInput: unknown, noteInput: unknown): Promise<ChangeResult> {
-		const { file, project } = this.requireTask(taskInput);
+	async addTaskNote(
+		projectInput: unknown,
+		taskInput: unknown,
+		noteInput: unknown,
+	): Promise<ChangeResult> {
+		const { board, task } = await this.requireTask(projectInput, taskInput);
 		const note = requireString(noteInput, 'note', TASK_NOTE_LIMIT);
 		const preview = note.length > 60 ? `${note.slice(0, 57)}…` : note;
 		const entry = await this.applyChange(
 			'add_task_note',
-			project,
-			`Add a note to “${file.basename}”: ${preview}`,
+			board.path,
+			`Add a note to “${task.title}”: ${preview}`,
 			async () => {
-				const stamp = formatStamp(this.now());
-				let block = '';
-				await this.deps.vault.process(file, (content) => {
-					block = buildNoteBlock(content, note, stamp);
-					return content + block;
-				});
+				const line = noteLine(note, formatStamp(this.now()));
+				await this.deps.boards.edit(board.file, (content) =>
+					appendTaskNote(content, task.id, line),
+				);
 				return {
-					undo: { kind: 'append', path: file.path, block },
-					summary: `Added a note to “${file.basename}”`,
+					undo: { kind: 'note', path: board.path, task: task.id, line },
+					summary: `Added a note to “${task.title}”`,
 				};
 			},
 		);
-		return { path: file.path, activityId: entry.id };
+		return { project: board.path, task: task.id, activityId: entry.id };
 	}
 
-	/** Reverses one logged change if the note was not changed again since. */
+	/** Reverses one logged change if the board was not changed in a conflicting way since. */
 	async undo(id: number): Promise<void> {
 		const entry = this.deps.log.get(id);
 		if (!entry || entry.state !== 'applied' || !entry.undo) {
 			throw new UserFacingError('This change can no longer be undone.');
 		}
 		const record = entry.undo;
-		const file = this.deps.vault.getMarkdownFile(record.path);
-		if (!file) throw new UserFacingError('The note no longer exists.');
-		await this.reverse(file, record);
+		const file = this.deps.boards.getBoardFile(record.path);
+		if (!file) throw new UserFacingError('The board no longer exists.');
+		await this.deps.boards.edit(file, (content) => reverse(content, record));
 		this.deps.log.update(id, { state: 'undone', undo: null });
 	}
 
@@ -308,31 +373,27 @@ export class AiTaskService {
 		};
 	}
 
-	/** A Markdown overview of a project: stages, tasks and a short preview of each. */
+	/** A Markdown overview of a board: stages and the tasks available to AI. */
 	async projectContext(projectInput: unknown): Promise<string> {
-		const snapshot = this.getBoard(projectInput);
+		const snapshot = await this.getBoard(projectInput);
 		const lines = [
-			`# Project: ${snapshot.name}`,
+			`# Board: ${snapshot.name}`,
 			'',
-			`Folder: ${snapshot.project}`,
+			`Note: ${snapshot.project}`,
 			`Stages: ${snapshot.stages.join(' → ')}`,
-			`Tasks are notes in this folder. Their stage is the “${this.deps.boards.statusProperty}” frontmatter property.`,
+			'Tasks are checkboxes under the stage headings. Use the task ids below with the task tools.',
 		];
-		const labels = this.deps.boards.getConfig(snapshot.project)?.aiLabels ?? [];
-		if (labels.length > 0) {
+		if (snapshot.aiLabels.length > 0) {
 			lines.push(
-				`You may only work on tasks tagged ${formatLabelList(labels)}; only those are listed.`,
+				`You may only work on tasks labelled ${formatLabelList(snapshot.aiLabels)}; only those are listed.`,
 			);
 		}
 		let length = lines.join('\n').length;
 		for (const column of snapshot.columns) {
 			lines.push('', `## ${column.stage} (${column.tasks.length})`);
 			for (const task of column.tasks) {
-				const file = this.deps.vault.getMarkdownFile(task.path);
-				const preview = file ? await this.deps.notes.getPreview(file) : '';
-				const tags =
-					task.tags.length > 0 ? ` ${task.tags.map((tag) => `#${tag}`).join(' ')}` : '';
-				const line = `- **${task.title}** (\`${task.path}\`)${tags}${preview ? `: ${preview}` : ''}`;
+				const notes = task.notes ? `\n  ${task.notes.replace(/\n/g, '\n  ')}` : '';
+				const line = `- [${task.done ? 'x' : ' '}] ${task.text} (id: ${task.id})${notes}`;
 				length += line.length + 1;
 				if (length > CONTEXT_LIMIT) {
 					lines.push('- …the list was shortened.');
@@ -342,44 +403,6 @@ export class AiTaskService {
 			}
 		}
 		return lines.join('\n');
-	}
-
-	private async reverse(file: TFile, record: UndoRecord): Promise<void> {
-		switch (record.kind) {
-			case 'status': {
-				const property = this.deps.boards.statusProperty;
-				await this.deps.vault.processFrontMatter(file, (frontmatter) => {
-					if (parseStatus(frontmatter[property]) !== record.applied) {
-						throw new UserFacingError(
-							`“${file.basename}” was moved again since, so this change was not undone.`,
-						);
-					}
-					if (record.previous === null) delete frontmatter[property];
-					else frontmatter[property] = record.previous;
-				});
-				return;
-			}
-			case 'create': {
-				const content = await this.deps.vault.cachedRead(file);
-				if (content !== record.content) {
-					throw new UserFacingError(
-						`“${file.basename}” was edited after it was created, so it was not deleted. Delete it yourself if you no longer need it.`,
-					);
-				}
-				await this.deps.vault.trash(file);
-				return;
-			}
-			case 'append':
-				await this.deps.vault.process(file, (content) => {
-					if (!content.endsWith(record.block)) {
-						throw new UserFacingError(
-							`The end of “${file.basename}” changed since the note was added, so it was not removed.`,
-						);
-					}
-					return content.slice(0, content.length - record.block.length);
-				});
-				return;
-		}
 	}
 
 	/**
@@ -415,81 +438,57 @@ export class AiTaskService {
 		}
 	}
 
-	private summarize(file: TFile, stage: string): TaskSummary {
-		const cache = this.deps.metadata.getFileCache(file);
-		const tags = cache ? (getAllTags(cache) ?? []).map((tag) => tag.replace(/^#/, '')) : [];
+	private summarize(board: ParsedBoard, task: BoardTask): TaskSummary {
 		return {
-			path: file.path,
-			title: file.basename,
-			stage,
-			status: this.deps.boards.getStatus(file),
-			tags: [...new Set(tags)],
-			modified: new Date(file.stat.mtime).toISOString(),
+			id: task.id,
+			title: task.title,
+			text: task.text,
+			labels: [...task.labels],
+			done: task.checked,
+			stage: board.columns[task.column]?.name ?? '',
+			notes: task.notes,
 		};
 	}
 
-	private stagesOf(project: string): string[] {
-		return [...(this.deps.boards.getConfig(project)?.columns ?? [])];
+	private visibleTasks(board: Board, tasks: readonly BoardTask[]): BoardTask[] {
+		return tasks.filter((task) => this.deps.boards.isAiEligible(task, board.config));
 	}
 
-	/** Resolves a project path the user shared. Unshared and missing projects look the same. */
+	private async readShared(path: string): Promise<Board> {
+		const file = this.deps.boards.getBoardFile(path);
+		if (!file) throw new UserFacingError(`Board “${path}” was not found.`);
+		return this.deps.boards.read(file);
+	}
+
+	/** Resolves a board the user shared. Unshared and missing boards look the same. */
 	private requireProject(input: unknown): string {
-		const path = normalizeFolderPath(requireString(input, 'project', 1000));
+		let path = normalizeFolderPath(requireString(input, 'project', 1000));
+		if (!path.toLowerCase().endsWith('.md')) path = `${path}.md`;
 		if (!this.sharedProjects().includes(path)) {
 			throw new UserFacingError(
-				`Project “${path}” was not found or is not shared with AI. Call list_projects to see the available projects.`,
+				`Board “${path}” was not found or is not shared with AI. Call list_projects to see the available boards.`,
 			);
 		}
 		return path;
 	}
 
-	/** Resolves a task path inside a shared project. The “.md” extension is optional. */
-	private requireTask(input: unknown): { file: TFile; project: string } {
-		let path = normalizeFolderPath(requireString(input, 'task', 1000));
-		if (!path.toLowerCase().endsWith('.md')) path = `${path}.md`;
-		const file = this.deps.vault.getMarkdownFile(path);
-		const project = parentPath(path);
-		if (!file || !this.sharedProjects().includes(project)) {
+	private async requireTask(
+		projectInput: unknown,
+		taskInput: unknown,
+	): Promise<{ board: Board; task: BoardTask }> {
+		const board = await this.readShared(this.requireProject(projectInput));
+		const id = requireString(taskInput, 'task', 100).trim();
+		const task = findTask(board.parsed, id);
+		if (!task) {
 			throw new UserFacingError(
-				`Task “${path}” was not found in a shared project. Use the path returned by get_board.`,
+				`Task “${id}” was not found on this board. Task ids change when a task's text changes; call get_board for current ids.`,
 			);
 		}
-		const config = this.deps.boards.getConfig(project);
-		if (config && !this.deps.boards.isAiEligible(file, config)) {
+		if (!this.deps.boards.isAiEligible(task, board.config)) {
 			throw new UserFacingError(
-				`Task “${path}” is not available to AI. In this project, AI may only work on tasks tagged ${formatLabelList(config.aiLabels)}.`,
+				`Task “${task.title}” is not available to AI. On this board, AI may only work on tasks labelled ${formatLabelList(board.config.aiLabels)}.`,
 			);
 		}
-		return { file, project };
+		return { board, task };
 	}
-
-	/** The board as an AI client sees it: only tasks whose labels allow AI work. */
-	private aiBoard(project: string): Board | null {
-		const board = this.deps.boards.getBoard(project);
-		if (!board || board.config.aiLabels.length === 0) return board;
-		return {
-			...board,
-			columns: board.columns.map((column) => ({
-				...column,
-				tasks: column.tasks.filter((task) =>
-					this.deps.boards.isAiEligible(task.file, board.config),
-				),
-			})),
-		};
-	}
-}
-
-/** Validates a string argument from an AI client. */
-export function requireString(
-	value: unknown,
-	name: string,
-	maxLength: number,
-	allowEmpty = false,
-): string {
-	if (typeof value !== 'string') throw new UserFacingError(`${name} must be a string.`);
-	if (!allowEmpty && value.trim().length === 0) throw new UserFacingError(`${name} is empty.`);
-	if (value.length > maxLength) {
-		throw new UserFacingError(`${name} is too long (at most ${maxLength} characters).`);
-	}
-	return value;
 }

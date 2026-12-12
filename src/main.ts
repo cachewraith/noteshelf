@@ -8,6 +8,7 @@ import {
 	type WorkspaceLeaf,
 } from 'obsidian';
 import { ActivityLog } from './ai/ActivityLog';
+import { BOARD_FRONTMATTER_KEY } from './board/markdownBoard';
 import { AiTaskService } from './ai/AiTaskService';
 import {
 	BOARD_ICON,
@@ -76,6 +77,8 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 	mcp!: McpController;
 
 	private activeBoard: string | null = null;
+	/** Tabs showing a board note that the user wants in the Markdown editor. */
+	private readonly markdownLeaves = new WeakSet<WorkspaceLeaf>();
 	private readonly activeBoardChanged = new Emitter<void>();
 	private readonly dataChanged = new Emitter<void>();
 	private readonly notifyDataChanged = debounce(
@@ -110,10 +113,7 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 		this.boards = new BoardService(this.vault, this.app.metadataCache, this.settingsStore);
 		this.activity = new ActivityLog();
 		this.ai = new AiTaskService({
-			vault: this.vault,
-			metadata: this.app.metadataCache,
 			boards: this.boards,
-			notes: this.notes,
 			log: this.activity,
 			requiresApproval: () => this.settingsStore.value.mcpRequireApproval,
 			approve: ({ title, summary }) =>
@@ -186,32 +186,76 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 	}
 
 	/**
-	 * Opens a collection's board in the main area, reusing a tab that already
-	 * shows it. Creates the board settings with the default stages if needed.
+	 * Opens a board note as a board in the main area, reusing a tab that
+	 * already shows it.
 	 */
 	async openBoard(path: string): Promise<void> {
-		try {
-			this.boards.ensureBoard(path);
-		} catch (error) {
-			if (error instanceof UserFacingError) new Notice(error.message);
-			else throw error;
-			return;
-		}
 		const { workspace } = this.app;
 		const existing = workspace
 			.getLeavesOfType(VIEW_TYPE_KANBAN)
-			.find((leaf) => leaf.view instanceof KanbanView && leaf.view.projectPath === path);
+			.find((leaf) => leaf.view instanceof KanbanView && leaf.view.boardPath === path);
 		const leaf = existing ?? workspace.getLeaf('tab');
-		if (!existing) {
-			await leaf.setViewState({
-				type: VIEW_TYPE_KANBAN,
-				active: true,
-				state: { project: path },
-			});
-		}
+		if (!existing) await this.showAsBoard(leaf, path);
 		await workspace.revealLeaf(leaf);
 		this.setActiveBoard(path);
-		// With AI access on, keep the context panel next to the board without taking focus.
+		await this.ensureAiPanel();
+	}
+
+	/** Creates an empty board note in a folder (by default the selected collection) and opens it. */
+	async createBoard(folderPath: string = this.newBoardFolder()): Promise<void> {
+		try {
+			const file = await this.boards.createBoard(
+				folderPath,
+				this.boards.availableBoardName(folderPath),
+			);
+			await this.openBoard(file.path);
+		} catch (error) {
+			if (error instanceof UserFacingError) new Notice(error.message);
+			else {
+				console.error('NoteShelf: could not create the board.', error);
+				new Notice(
+					'NoteShelf could not create the board. See the developer console for details.',
+				);
+			}
+		}
+	}
+
+	showBoardAsMarkdown(leaf: WorkspaceLeaf, file: TFile): void {
+		this.markdownLeaves.add(leaf);
+		void leaf.setViewState({
+			type: 'markdown',
+			active: true,
+			state: { file: file.path, mode: 'source' },
+		});
+	}
+
+	async openBoardInEditor(file: TFile, line: number): Promise<void> {
+		const leaf = this.app.workspace.getLeaf('tab');
+		this.markdownLeaves.add(leaf);
+		await leaf.openFile(file, { active: true, eState: { line } });
+	}
+
+	async convertToBoard(file: TFile): Promise<void> {
+		try {
+			await this.vault.processFrontMatter(file, (frontmatter) => {
+				frontmatter[BOARD_FRONTMATTER_KEY] = true;
+			});
+		} catch (error) {
+			console.error('NoteShelf: could not turn the note into a board.', error);
+			new Notice(
+				'NoteShelf could not change the note. See the developer console for details.',
+			);
+		}
+	}
+
+	private async showAsBoard(leaf: WorkspaceLeaf, path: string): Promise<void> {
+		this.markdownLeaves.delete(leaf);
+		await leaf.setViewState({ type: VIEW_TYPE_KANBAN, active: true, state: { file: path } });
+	}
+
+	/** With AI access on, keep the context panel next to a board without taking focus. */
+	private async ensureAiPanel(): Promise<void> {
+		const { workspace } = this.app;
 		if (
 			this.settingsStore.value.mcpEnabled &&
 			workspace.getLeavesOfType(VIEW_TYPE_AI_PANEL).length === 0
@@ -223,23 +267,60 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 		}
 	}
 
+	/** Folder for a new board: the selected collection, or the current note's folder. */
+	private newBoardFolder(): string {
+		const { selection } = this.state.value;
+		if (selection.kind === 'collection' && this.vault.folderExists(selection.path)) {
+			return selection.path;
+		}
+		const file = this.app.workspace.getActiveFile();
+		if (isMarkdownFile(file)) return parentPath(file.path);
+		const folder = this.vault.getDefaultNoteFolder();
+		return folder.isRoot() ? '' : folder.path;
+	}
+
+	/**
+	 * Board notes open as boards. A tab the user switched to Markdown (or
+	 * opened at a task's line) stays in the editor.
+	 */
+	private handleFileOpen(file: TFile | null): void {
+		if (
+			!file ||
+			!this.settingsStore.value.openBoardsAsBoards ||
+			!this.boards.isBoardFile(file)
+		) {
+			return;
+		}
+		for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
+			const view = leaf.view as { file?: TFile | null };
+			if (view.file === file && !this.markdownLeaves.has(leaf)) {
+				void this.showAsBoard(leaf, file.path);
+			}
+		}
+	}
+
+	/** Toggles the active tab between the board and the Markdown editor. */
+	private toggleBoardView(checking: boolean): boolean {
+		const leaf = this.app.workspace.getMostRecentLeaf();
+		if (!leaf) return false;
+		if (leaf.view instanceof KanbanView) {
+			const file = this.vault.getMarkdownFile(leaf.view.boardPath);
+			if (!file) return false;
+			if (!checking) this.showBoardAsMarkdown(leaf, file);
+			return true;
+		}
+		const file = (leaf.view as { file?: TFile | null }).file ?? null;
+		if (leaf.view.getViewType() !== 'markdown' || !this.boards.isBoardFile(file)) return false;
+		if (!checking) void this.showAsBoard(leaf, file.path);
+		return true;
+	}
+
 	async openAiPanel(): Promise<void> {
 		const leaf = await this.app.workspace.ensureSideLeaf(VIEW_TYPE_AI_PANEL, 'right', {
 			active: true,
 			reveal: true,
 		});
 		await this.app.workspace.revealLeaf(leaf);
-	}
-
-	/** Board for the selected collection, or for the folder of the active note. */
-	private boardTarget(): string | null {
-		const { selection } = this.state.value;
-		if (selection.kind === 'collection' && this.vault.folderExists(selection.path)) {
-			return selection.path;
-		}
-		const file = this.app.workspace.getActiveFile();
-		const folder = isMarkdownFile(file) ? parentPath(file.path) : '';
-		return folder === '' ? null : folder;
 	}
 
 	refresh(): void {
@@ -310,14 +391,14 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				this.settingsStore.update({ compactMode: !this.settingsStore.value.compactMode }),
 		});
 		this.addCommand({
-			id: 'open-board',
-			name: 'Open board for selected collection',
-			checkCallback: (checking) => {
-				const target = this.boardTarget();
-				if (target === null) return false;
-				if (!checking) void this.openBoard(target);
-				return true;
-			},
+			id: 'create-board',
+			name: 'Create board',
+			callback: () => void this.createBoard(),
+		});
+		this.addCommand({
+			id: 'toggle-board-view',
+			name: 'Switch between board and Markdown',
+			checkCallback: (checking) => this.toggleBoardView(checking),
 		});
 		this.addCommand({
 			id: 'open-ai-panel',
@@ -395,9 +476,9 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				this.pins.handleDelete(file.path);
 				this.search.handleDelete(file.path);
 				this.notes.forget(file.path);
+				this.boards.handleDelete(file.path);
 				if (file instanceof TFolder) {
 					this.collections.handleDelete(file.path);
-					this.boards.handleDelete(file.path);
 					if (
 						this.activeBoard !== null &&
 						isSameOrDescendant(this.activeBoard, file.path)
@@ -415,9 +496,9 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				this.pins.handleRename(oldPath, file.path);
 				this.search.handleRename(oldPath, file.path);
 				this.notes.forget(oldPath);
+				this.boards.handleRename(oldPath, file.path);
 				if (file instanceof TFolder) {
 					this.collections.handleRename(oldPath, file.path);
-					this.boards.handleRename(oldPath, file.path);
 					if (this.activeBoard !== null) {
 						const renamed = replacePathPrefix(this.activeBoard, oldPath, file.path);
 						if (renamed !== null) this.setActiveBoard(renamed);
@@ -442,12 +523,22 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 			}),
 		);
 		this.registerEvent(
-			workspace.on('file-open', (file) =>
-				this.state.set({ activeFilePath: file?.path ?? null }),
-			),
+			workspace.on('file-open', (file) => {
+				this.state.set({ activeFilePath: file?.path ?? null });
+				this.handleFileOpen(file);
+			}),
 		);
 		this.registerEvent(
 			workspace.on('file-menu', (menu, file) => {
+				if (file instanceof TFile && this.boards.isBoardFile(file)) {
+					menu.addItem((item) =>
+						item
+							.setTitle('Open as board')
+							.setIcon(BOARD_ICON)
+							.onClick(() => void this.openBoard(file.path)),
+					);
+					return;
+				}
 				if (!(file instanceof TFolder) || file.isRoot()) return;
 				menu.addItem((item) =>
 					item
@@ -457,9 +548,9 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 				);
 				menu.addItem((item) =>
 					item
-						.setTitle('Open as board')
+						.setTitle('New board')
 						.setIcon(BOARD_ICON)
-						.onClick(() => void this.openBoard(file.path)),
+						.onClick(() => void this.createBoard(file.path)),
 				);
 			}),
 		);

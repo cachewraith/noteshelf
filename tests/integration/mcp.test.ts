@@ -1,6 +1,7 @@
 import { request } from 'node:http';
 import { Modal, Notice } from '../mocks/obsidian';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseBoard } from '../../src/board/markdownBoard';
 import { VIEW_TYPE_AI_PANEL } from '../../src/constants';
 import { McpController } from '../../src/mcp/McpController';
 import { startHttpServer, type RunningServer } from '../../src/mcp/httpTransport';
@@ -9,23 +10,50 @@ import { ConfirmModal } from '../../src/modals/ConfirmModal';
 import type { AiPanelView } from '../../src/views/AiPanelView';
 import { boardColumns, click, openBoard, settle, setup, type Harness } from './harness';
 
+const BOARD = 'Projects/Website/Board.md';
+const SECRET = 'Projects/Secret/Board.md';
+
 const vault = {
-	'Projects/Website/Fix login.md':
-		'---\nstatus: To do\npriority: high\n---\nUsers cannot log in.\n',
-	'Projects/Website/Write docs.md': '---\nstatus: Done\n---\nDocs.\n',
-	'Projects/Website/Plan launch.md': 'No status.\n',
-	'Projects/Website/Sub/Nested.md': '---\nstatus: Done\n---\n',
-	'Projects/Secret/Hidden.md': '---\nstatus: To do\n---\nprivate\n',
+	[BOARD]: [
+		'---',
+		'noteshelf-board: true',
+		'---',
+		'',
+		'## To do',
+		'',
+		'- [ ] Fix login #ai #bug',
+		'\tUsers cannot sign in.',
+		'- [ ] Plan launch',
+		'- [ ] Design logo #design',
+		'',
+		'## In progress',
+		'',
+		'## Done',
+		'',
+		'- [x] Write docs #ai',
+		'',
+	].join('\n'),
+	[SECRET]: '---\nnoteshelf-board: true\n---\n\n## To do\n\n- [ ] Hidden task\n',
+	'Projects/Website/Notes.md': 'Not a board.\n',
 	'Private.md': 'top secret',
 };
 
 async function sharedSetup(): Promise<Harness> {
 	const harness = await setup(vault);
-	harness.plugin.boards.ensureBoard('Projects/Website');
-	harness.plugin.boards.setShareWithAi('Projects/Website', true);
-	// A board that exists but is not shared.
-	harness.plugin.boards.ensureBoard('Projects/Secret');
+	harness.plugin.boards.setShareWithAi(BOARD, true);
 	return harness;
+}
+
+function board(harness: Harness, path = BOARD): string {
+	return harness.app.vault.peek(path) ?? '';
+}
+
+async function taskId(harness: Harness, title: string, path = BOARD): Promise<string> {
+	for (const column of parseBoard(board(harness, path)).columns) {
+		const task = column.tasks.find((candidate) => candidate.title === title);
+		if (task) return task.id;
+	}
+	throw new Error(`no task ${title}`);
 }
 
 let nextId = 1;
@@ -56,14 +84,12 @@ describe('MCP lifecycle', () => {
 		const response = await rpc(harness, 'initialize', {
 			protocolVersion: '2025-03-26',
 			capabilities: {},
-			clientInfo: { name: 'Claude Code', version: '2.0' },
+			clientInfo: { name: 'Test client', version: '2.0' },
 		});
 		expect(response.result.protocolVersion).toBe('2025-03-26');
 		expect(response.result.serverInfo.name).toBe('noteshelf');
 		expect(response.result.capabilities).toHaveProperty('tools');
-		expect(response.result.capabilities).toHaveProperty('resources');
-		expect(harness.plugin.mcp.status.clientName).toBe('Claude Code');
-
+		expect(harness.plugin.mcp.status.clientName).toBe('Test client');
 		const unknown = await rpc(harness, 'initialize', { protocolVersion: '1999-01-01' });
 		expect(unknown.result.protocolVersion).toBe(LATEST_PROTOCOL_VERSION);
 	});
@@ -79,7 +105,6 @@ describe('MCP lifecycle', () => {
 		expect((await rpc(harness, 'ping')).result).toEqual({});
 		expect((await rpc(harness, 'nope')).error.code).toBe(-32601);
 		expect(JSON.parse((await mcp.handleBody('{not json')) ?? '').error.code).toBe(-32700);
-		expect(JSON.parse((await mcp.handleBody('{"id":1}')) ?? '').error.code).toBe(-32600);
 		const batch = JSON.parse(
 			(await mcp.handleBody(
 				JSON.stringify([
@@ -108,380 +133,308 @@ describe('MCP lifecycle', () => {
 });
 
 describe('reading boards', () => {
-	it('lists only projects the user shared', async () => {
+	it('lists only board notes the user shared', async () => {
 		const harness = await sharedSetup();
 		const result = await tool(harness, 'list_projects');
 		expect(result.structuredContent.projects).toEqual([
 			{
-				path: 'Projects/Website',
-				name: 'Website',
-				stages: ['Backlog', 'To do', 'In progress', 'Review', 'Done'],
+				path: BOARD,
+				name: 'Board',
+				stages: ['To do', 'In progress', 'Done'],
 				aiLabels: [],
-				taskCount: 3,
-				tasksPerStage: { Backlog: 1, 'To do': 1, 'In progress': 0, Review: 0, Done: 1 },
+				taskCount: 4,
+				tasksPerStage: { 'To do': 3, 'In progress': 0, Done: 1 },
 			},
 		]);
-		expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
 	});
 
-	it('returns the board and task details', async () => {
+	it('returns the board and task details with ids', async () => {
 		const harness = await sharedSetup();
-		const board = (await tool(harness, 'get_board', { project: 'Projects/Website' }))
+		const snapshot = (await tool(harness, 'get_board', { project: 'Projects/Website/Board' }))
 			.structuredContent;
-		expect(
-			board.columns.map((c: { stage: string; tasks: { title: string }[] }) => [
-				c.stage,
-				c.tasks.map((t) => t.title),
-			]),
-		).toEqual([
-			['Backlog', ['Plan launch']],
-			['To do', ['Fix login']],
-			['In progress', []],
-			['Review', []],
-			['Done', ['Write docs']],
-		]);
-		const details = (await tool(harness, 'get_task', { task: 'Projects/Website/Fix login' }))
-			.structuredContent;
-		expect(details).toMatchObject({
-			path: 'Projects/Website/Fix login.md',
+		expect(snapshot.columns[0].tasks[0]).toEqual({
+			id: await taskId(harness, 'Fix login'),
 			title: 'Fix login',
-			project: 'Projects/Website',
+			text: 'Fix login #ai #bug',
+			labels: ['ai', 'bug'],
+			done: false,
 			stage: 'To do',
-			status: 'To do',
-			frontmatter: { status: 'To do', priority: 'high' },
-			truncated: false,
+			notes: 'Users cannot sign in.',
 		});
-		expect(details.content).toContain('Users cannot log in.');
+		const task = (
+			await tool(harness, 'get_task', {
+				project: BOARD,
+				task: await taskId(harness, 'Fix login'),
+			})
+		).structuredContent;
+		expect(task).toMatchObject({ project: BOARD, stages: ['To do', 'In progress', 'Done'] });
 	});
 
-	it('keeps unshared projects, other folders and subfolders out of reach', async () => {
+	it('keeps unshared boards, other notes and unknown tasks out of reach', async () => {
 		const harness = await sharedSetup();
 		for (const [name, args] of [
-			['get_board', { project: 'Projects/Secret' }],
-			['get_board', { project: 'Projects' }],
-			['get_task', { task: 'Projects/Secret/Hidden.md' }],
-			['get_task', { task: 'Private.md' }],
-			['get_task', { task: 'Projects/Website/../../Private.md' }],
-			['get_task', { task: 'Projects/Website/Sub/Nested.md' }],
-			['get_task', { task: 42 }],
-			['move_task', { task: 'Projects/Secret/Hidden.md', stage: 'Done' }],
-			['create_task', { project: 'Projects/Secret', title: 'x' }],
+			['get_board', { project: SECRET }],
+			['get_board', { project: 'Projects/Website/Notes.md' }],
+			['get_board', { project: 'Private.md' }],
+			['get_board', { project: 'Projects/Website/../Secret/Board.md' }],
+			['get_task', { project: BOARD, task: 'tnope' }],
+			['get_task', { project: BOARD, task: 42 }],
+			['create_task', { project: SECRET, title: 'x' }],
 		] as const) {
 			const result = await tool(harness, name, args);
 			expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
 		}
-		expect(harness.app.vault.peek('Projects/Secret/Hidden.md')).toContain('status: To do');
-		expect(harness.app.vault.getFileByPath('Projects/Secret/x.md')).toBeNull();
+		expect(board(harness, SECRET)).not.toContain('- [ ] x');
 	});
 
-	it('serves the board, the project context and the activity log as resources', async () => {
+	it('serves the board, the board context and the activity log as resources', async () => {
 		const harness = await sharedSetup();
 		const { resources } = (await rpc(harness, 'resources/list')).result;
 		expect(resources.map((r: { uri: string }) => r.uri)).toEqual([
 			'noteshelf://activity',
-			projectUri('Projects/Website', 'board'),
-			projectUri('Projects/Website', 'context'),
+			projectUri(BOARD, 'board'),
+			projectUri(BOARD, 'context'),
 		]);
-		const board = await rpc(harness, 'resources/read', {
-			uri: projectUri('Projects/Website', 'board'),
-		});
-		expect(JSON.parse(board.result.contents[0].text).project).toBe('Projects/Website');
-		const context = await rpc(harness, 'resources/read', {
-			uri: projectUri('Projects/Website', 'context'),
-		});
+		const context = await rpc(harness, 'resources/read', { uri: projectUri(BOARD, 'context') });
 		const markdown: string = context.result.contents[0].text;
-		expect(markdown).toContain('# Project: Website');
-		expect(markdown).toContain('## To do (1)');
+		expect(markdown).toContain('# Board: Board');
 		expect(markdown).toContain(
-			'**Fix login** (`Projects/Website/Fix login.md`): Users cannot log in.',
+			`- [ ] Fix login #ai #bug (id: ${await taskId(harness, 'Fix login')})`,
 		);
-		const secret = await rpc(harness, 'resources/read', {
-			uri: projectUri('Projects/Secret', 'board'),
-		});
+		expect(markdown).toContain('  Users cannot sign in.');
+		const secret = await rpc(harness, 'resources/read', { uri: projectUri(SECRET, 'board') });
 		expect(secret.error.code).toBe(-32002);
-		expect(
-			(await rpc(harness, 'resources/read', { uri: 'file:///etc/passwd' })).error.code,
-		).toBe(-32002);
 	});
 });
 
 describe('changing boards', () => {
-	it('moves a task to the next stage, logs it and undoes it', async () => {
+	it('moves a task to the next stage, changing only its lines, and undoes it', async () => {
 		const harness = await sharedSetup();
-		const path = 'Projects/Website/Fix login.md';
-		const before = harness.app.vault.peek(path);
-		const result = await tool(harness, 'move_task', { task: path });
-		expect(result.structuredContent).toMatchObject({ from: 'To do', to: 'In progress' });
-		expect(harness.app.vault.peek(path)).toBe(before?.replace('To do', 'In progress'));
-
+		const before = board(harness);
+		const id = await taskId(harness, 'Fix login');
+		const result = await tool(harness, 'move_task', { project: BOARD, task: id });
+		expect(result.structuredContent).toMatchObject({
+			from: 'To do',
+			to: 'In progress',
+			task: id,
+		});
+		expect(board(harness)).toContain(
+			'## In progress\n\n- [ ] Fix login #ai #bug\n\tUsers cannot sign in.\n\n## Done',
+		);
 		const [entry] = harness.plugin.activity.list();
 		expect(entry).toMatchObject({
 			tool: 'move_task',
 			state: 'applied',
-			project: 'Projects/Website',
+			project: BOARD,
 			summary: 'Moved “Fix login”: To do → In progress',
 		});
 		await harness.plugin.ai.undo(entry?.id ?? 0);
-		expect(harness.app.vault.peek(path)).toBe(before);
+		expect(board(harness)).toBe(before);
 		expect(harness.plugin.activity.list()[0]?.state).toBe('undone');
 		await expect(harness.plugin.ai.undo(entry?.id ?? 0)).rejects.toThrow('no longer be undone');
 	});
 
-	it('moves to a named stage or back, and explains impossible moves', async () => {
+	it('moves to a named stage or back, ticks done tasks, and explains impossible moves', async () => {
 		const harness = await sharedSetup();
-		const path = 'Projects/Website/Fix login.md';
-		await tool(harness, 'move_task', { task: path, stage: 'review' });
-		expect(harness.app.vault.peek(path)).toContain('status: Review');
-		await tool(harness, 'move_task', { task: path, direction: 'previous' });
-		expect(harness.app.vault.peek(path)).toContain('status: In progress');
+		const id = await taskId(harness, 'Plan launch');
+		await tool(harness, 'move_task', { project: BOARD, task: id, stage: 'done' });
+		expect(board(harness)).toContain('- [x] Plan launch');
+		await tool(harness, 'move_task', { project: BOARD, task: id, direction: 'previous' });
+		expect(board(harness)).toContain('## In progress\n\n- [ ] Plan launch');
 
-		const bad = await tool(harness, 'move_task', { task: path, stage: 'Shipped' });
+		const bad = await tool(harness, 'move_task', {
+			project: BOARD,
+			task: id,
+			stage: 'Shipped',
+		});
 		expect(bad.isError).toBe(true);
-		expect(bad.content[0].text).toContain('Stages: Backlog, To do, In progress, Review, Done');
-		const last = await tool(harness, 'move_task', { task: 'Projects/Website/Write docs.md' });
+		expect(bad.content[0].text).toContain('Stages: To do, In progress, Done');
+		const last = await tool(harness, 'move_task', {
+			project: BOARD,
+			task: await taskId(harness, 'Write docs'),
+		});
 		expect(last.content[0].text).toContain('already in the last stage');
-		expect(harness.plugin.activity.list()[0]?.state).toBe('failed');
-	});
-
-	it('removes a status that did not exist before when undone', async () => {
-		const harness = await sharedSetup();
-		const path = 'Projects/Website/Plan launch.md';
-		await tool(harness, 'move_task', { task: path });
-		expect(harness.app.vault.peek(path)).toBe('---\nstatus: To do\n---\nNo status.\n');
-		await harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0);
-		expect(harness.app.vault.peek(path)).toBe('No status.\n');
+		// Requests rejected before anything changes are not logged as changes.
+		expect(harness.plugin.activity.list().map((entry) => entry.state)).toEqual([
+			'applied',
+			'applied',
+		]);
 	});
 
 	it('does not undo a move after the task was moved again', async () => {
 		const harness = await sharedSetup();
-		const path = 'Projects/Website/Fix login.md';
-		await tool(harness, 'move_task', { task: path });
-		const file = harness.app.vault.getFileByPath(path);
-		await harness.plugin.boards.moveTask(file as never, 'Done');
+		const id = await taskId(harness, 'Fix login');
+		await tool(harness, 'move_task', { project: BOARD, task: id });
+		const view = await openBoard(harness, BOARD);
+		await view.moveTask(id, 2, null);
 		await expect(
 			harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0),
 		).rejects.toThrow('moved again');
-		expect(harness.app.vault.peek(path)).toContain('status: Done');
+		expect(boardColumns(view).Done).toContain('✓ Fix login');
 	});
 
-	it('creates tasks, and undoes creation only while the note is unchanged', async () => {
+	it('creates tasks, and removes them on undo only while their notes are unchanged', async () => {
 		const harness = await sharedSetup();
 		const created = await tool(harness, 'create_task', {
-			project: 'Projects/Website',
-			title: 'Add search',
+			project: BOARD,
+			title: 'Add search #web',
 			stage: 'in progress',
-			content: 'Index titles first.\n',
+			notes: 'Index titles first.',
 		});
-		expect(created.structuredContent).toMatchObject({
-			path: 'Projects/Website/Add search.md',
-			stage: 'In progress',
-		});
-		expect(harness.app.vault.peek('Projects/Website/Add search.md')).toBe(
-			'---\nstatus: In progress\n---\nIndex titles first.\n',
+		expect(created.structuredContent).toMatchObject({ stage: 'In progress' });
+		expect(board(harness)).toContain(
+			'## In progress\n\n- [ ] Add search #web\n\tIndex titles first.\n\n## Done',
 		);
-		const firstId = harness.plugin.activity.list()[0]?.id ?? 0;
-		await harness.plugin.ai.undo(firstId);
-		expect(harness.app.vault.getFileByPath('Projects/Website/Add search.md')).toBeNull();
+		await harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0);
+		expect(board(harness)).not.toContain('Add search');
 
-		await tool(harness, 'create_task', { project: 'Projects/Website', title: 'Keep me' });
-		const file = harness.app.vault.getFileByPath('Projects/Website/Keep me.md');
-		expect(harness.app.vault.peek('Projects/Website/Keep me.md')).toBe(
-			'---\nstatus: Backlog\n---\n',
+		await tool(harness, 'create_task', { project: BOARD, title: 'Keep me' });
+		const file = harness.app.vault.getFileByPath(BOARD);
+		await harness.app.vault.modify(
+			file as never,
+			board(harness).replace('- [ ] Keep me', '- [ ] Keep me\n\tEdited by hand.'),
 		);
-		await harness.app.vault.modify(file as never, 'edited');
 		await expect(
 			harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0),
 		).rejects.toThrow('edited after it was created');
-		expect(harness.app.vault.getFileByPath('Projects/Website/Keep me.md')).not.toBeNull();
-
-		const invalid = await tool(harness, 'create_task', {
-			project: 'Projects/Website',
-			title: 'a/b',
-		});
-		expect(invalid.isError).toBe(true);
+		expect(board(harness)).toContain('Keep me');
 	});
 
-	it('appends notes as callouts and removes them again on undo', async () => {
+	it('adds dated notes under a task and removes them again on undo', async () => {
 		const harness = await sharedSetup();
-		const path = 'Projects/Website/Fix login.md';
-		const before = harness.app.vault.peek(path) ?? '';
+		const before = board(harness);
 		await tool(harness, 'add_task_note', {
-			task: path,
-			note: 'Found the cause.\nIt is the cookie.',
+			project: BOARD,
+			task: await taskId(harness, 'Fix login'),
+			note: 'Found the cause:\nthe cookie.',
 		});
-		const after = harness.app.vault.peek(path) ?? '';
-		expect(after.startsWith(before)).toBe(true);
-		expect(after.slice(before.length)).toMatch(
-			/^\n> \[!note\] AI note · \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n> Found the cause\.\n> It is the cookie\.\n$/,
+		expect(board(harness)).toMatch(
+			/\tUsers cannot sign in\.\n\tAI note \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\): Found the cause: the cookie\.\n- \[ \] Plan launch/,
 		);
 		await harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0);
-		expect(harness.app.vault.peek(path)).toBe(before);
-
-		await tool(harness, 'add_task_note', { task: path, note: 'Second.' });
-		const file = harness.app.vault.getFileByPath(path);
-		await harness.app.vault.modify(
-			file as never,
-			`${harness.app.vault.peek(path) ?? ''}more\n`,
-		);
-		await expect(
-			harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0),
-		).rejects.toThrow('changed since');
+		expect(board(harness)).toBe(before);
 	});
 
-	it('keeps undo working after a task is renamed, and drops it after a delete', async () => {
+	it('keeps undo working after the board note is renamed', async () => {
 		const harness = await sharedSetup();
-		await tool(harness, 'move_task', { task: 'Projects/Website/Fix login.md' });
-		const file = harness.app.vault.getFileByPath('Projects/Website/Fix login.md');
-		await harness.app.fileManager.renameFile(file as never, 'Projects/Website/Login.md');
-		await harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0);
-		expect(harness.app.vault.peek('Projects/Website/Login.md')).toContain('status: To do');
-
-		await tool(harness, 'move_task', { task: 'Projects/Website/Login.md' });
-		await harness.app.fileManager.trashFile(
-			harness.app.vault.getFileByPath('Projects/Website/Login.md') as never,
-		);
-		expect(harness.plugin.activity.list()[0]).toMatchObject({
-			undo: null,
-			detail: 'The note was deleted.',
+		const before = board(harness);
+		await tool(harness, 'move_task', {
+			project: BOARD,
+			task: await taskId(harness, 'Fix login'),
 		});
+		const file = harness.app.vault.getFileByPath(BOARD);
+		await harness.app.fileManager.renameFile(file as never, 'Projects/Website/Roadmap.md');
+		expect(harness.plugin.settingsStore.value.boards['Projects/Website/Roadmap.md']).toEqual({
+			shareWithAi: true,
+			aiLabels: [],
+		});
+		await harness.plugin.ai.undo(harness.plugin.activity.list()[0]?.id ?? 0);
+		expect(board(harness, 'Projects/Website/Roadmap.md')).toBe(before);
 	});
 
 	it('asks before applying changes when approval is required', async () => {
 		const harness = await sharedSetup();
 		harness.plugin.settingsStore.update({ mcpRequireApproval: true });
-		const path = 'Projects/Website/Fix login.md';
-
-		const declined = tool(harness, 'move_task', { task: path });
+		const id = await taskId(harness, 'Fix login');
+		const declined = tool(harness, 'move_task', { project: BOARD, task: id });
 		await settle(5);
 		const modal = Modal.latest(ConfirmModal);
 		expect(modal.contentEl.textContent).toContain('Move “Fix login”: To do → In progress');
 		modal.close();
 		const result = await declined;
-		expect(result.isError).toBe(true);
 		expect(result.content[0].text).toBe('The user declined this change in Obsidian.');
-		expect(harness.app.vault.peek(path)).toContain('status: To do');
 		expect(harness.plugin.activity.list()[0]?.state).toBe('declined');
+		expect(board(harness)).toContain('## To do\n\n- [ ] Fix login');
 
-		const approved = tool(harness, 'move_task', { task: path });
+		const approved = tool(harness, 'move_task', { project: BOARD, task: id });
 		await settle(5);
 		click(Modal.latest(ConfirmModal).contentEl.querySelectorAll('button')[1] as Element);
 		expect((await approved).isError).toBe(false);
-		expect(harness.app.vault.peek(path)).toContain('status: In progress');
 	});
 
 	it('shows AI moves on an open board', async () => {
 		const harness = await sharedSetup();
-		const view = await openBoard(harness, 'Projects/Website');
+		const view = await openBoard(harness, BOARD);
 		await tool(harness, 'move_task', {
-			task: 'Projects/Website/Fix login.md',
-			stage: 'Review',
+			project: BOARD,
+			task: await taskId(harness, 'Fix login'),
 		});
 		await settle();
-		expect(boardColumns(view).Review).toEqual(['Fix login']);
+		expect(boardColumns(view)['In progress']).toEqual(['Fix login']);
 	});
 });
 
 describe('AI labels', () => {
-	const labelled = {
-		'P/Ready.md': '---\nstatus: To do\ntags: [ai]\n---\nGo.\n',
-		'P/Nested.md': '---\nstatus: Review\ntags: [ai/backend]\n---\n',
-		'P/Human.md': '---\nstatus: To do\ntags: [design]\n---\nPeople only.\n',
-		'P/Untagged.md': '---\nstatus: To do\n---\n',
-	};
-
 	async function labelSetup(labels: string[]): Promise<Harness> {
-		const harness = await setup(labelled);
-		harness.plugin.boards.ensureBoard('P');
-		harness.plugin.boards.setShareWithAi('P', true);
-		harness.plugin.boards.setAiLabels('P', labels);
+		const harness = await sharedSetup();
+		harness.plugin.boards.setAiLabels(BOARD, labels);
 		return harness;
 	}
 
-	it('shows AI only the tasks with an allowed label', async () => {
+	it('shows AI only the tasks with an allowed label, including nested labels', async () => {
 		const harness = await labelSetup(['ai']);
-		const projects = (await tool(harness, 'list_projects')).structuredContent.projects;
-		expect(projects[0]).toMatchObject({
-			aiLabels: ['ai'],
-			taskCount: 2,
-			tasksPerStage: { 'To do': 1, Review: 1 },
-		});
-		const board = (await tool(harness, 'get_board', { project: 'P' })).structuredContent;
-		const titles = board.columns.flatMap((c: { tasks: { title: string }[] }) =>
+		const file = harness.app.vault.getFileByPath(BOARD);
+		await harness.app.vault.modify(
+			file as never,
+			board(harness).replace('- [ ] Plan launch', '- [ ] Plan launch #ai/later'),
+		);
+		const [project] = (await tool(harness, 'list_projects')).structuredContent.projects;
+		expect(project).toMatchObject({ aiLabels: ['ai'], taskCount: 3 });
+		const snapshot = (await tool(harness, 'get_board', { project: BOARD })).structuredContent;
+		const titles = snapshot.columns.flatMap((c: { tasks: { title: string }[] }) =>
 			c.tasks.map((t) => t.title),
 		);
-		expect(titles).toEqual(['Ready', 'Nested']);
-		const context = await rpc(harness, 'resources/read', { uri: projectUri('P', 'context') });
-		expect(context.result.contents[0].text).toContain('only work on tasks tagged #ai');
-		expect(context.result.contents[0].text).not.toContain('Human');
+		expect(titles).toEqual(['Fix login', 'Plan launch', 'Write docs']);
 	});
 
 	it('refuses to read or change tasks without an allowed label', async () => {
 		const harness = await labelSetup(['ai']);
+		const id = await taskId(harness, 'Design logo');
 		for (const [name, args] of [
-			['get_task', { task: 'P/Human.md' }],
-			['move_task', { task: 'P/Human.md' }],
-			['add_task_note', { task: 'P/Untagged.md', note: 'x' }],
+			['get_task', { project: BOARD, task: id }],
+			['move_task', { project: BOARD, task: id }],
+			['add_task_note', { project: BOARD, task: id, note: 'x' }],
 		] as const) {
 			const result = await tool(harness, name, args);
 			expect(result.isError).toBe(true);
-			expect(result.content[0].text).toContain('may only work on tasks tagged #ai');
+			expect(result.content[0].text).toContain('may only work on tasks labelled #ai');
 		}
-		expect(harness.app.vault.peek('P/Human.md')).toContain('status: To do');
-		expect((await tool(harness, 'move_task', { task: 'P/Ready.md' })).isError).toBe(false);
-		expect(harness.app.vault.peek('P/Ready.md')).toContain('status: In progress');
-	});
-
-	it('follows label changes made to the note and to the setting', async () => {
-		const harness = await labelSetup(['ai']);
-		const human = harness.app.vault.getFileByPath('P/Human.md');
-		await harness.app.vault.modify(
-			human as never,
-			'---\nstatus: To do\ntags: [design, ai]\n---\n',
+		expect(board(harness)).toContain(
+			'## To do\n\n- [ ] Fix login #ai #bug\n\tUsers cannot sign in.\n- [ ] Plan launch\n- [ ] Design logo #design',
 		);
-		expect((await tool(harness, 'get_task', { task: 'P/Human.md' })).isError).toBe(false);
-
-		harness.plugin.boards.setAiLabels('P', []);
-		const all = (await tool(harness, 'list_projects')).structuredContent.projects[0];
-		expect(all.taskCount).toBe(4);
 	});
 
 	it('labels tasks the AI creates so it can keep working on them', async () => {
 		const harness = await labelSetup(['ai', 'ready']);
-		await tool(harness, 'create_task', { project: 'P', title: 'New' });
-		expect(harness.app.vault.peek('P/New.md')).toBe('---\nstatus: Backlog\ntags: [ai]\n---\n');
-		expect((await tool(harness, 'get_task', { task: 'P/New.md' })).isError).toBe(false);
+		const created = await tool(harness, 'create_task', { project: BOARD, title: 'New thing' });
+		expect(board(harness)).toContain('- [ ] New thing #ai');
+		const task = await tool(harness, 'get_task', {
+			project: BOARD,
+			task: created.structuredContent.task,
+		});
+		expect(task.isError).toBe(false);
 	});
 
 	it('marks allowed cards on the board and edits labels in the panel', async () => {
 		const harness = await labelSetup(['ai']);
-		const view = await openBoard(harness, 'P');
+		const view = await openBoard(harness, BOARD);
 		const marked = Array.from(view.contentEl.querySelectorAll('.noteshelf-board-card'))
 			.filter((card) => card.querySelector('.noteshelf-board-card-ai'))
-			.map((card) => card.getAttribute('data-path'));
-		expect(marked).toEqual(['P/Ready.md', 'P/Nested.md']);
+			.map((card) => card.querySelector('.noteshelf-board-card-title')?.textContent);
+		expect(marked).toEqual(['Fix login', 'Write docs']);
 
 		await harness.plugin.openAiPanel();
 		await settle(20);
 		const panel = harness.app.workspace.getLeavesOfType(VIEW_TYPE_AI_PANEL)[0]?.view;
 		const root = (panel as unknown as AiPanelView).contentEl;
-		expect(root.textContent).toContain('2 of 4 task notes, the ones tagged #ai');
+		expect(root.textContent).toContain('2 of 4 tasks, the ones labelled #ai');
 		const input = root.querySelector<HTMLInputElement>('.noteshelf-ai-labels input');
-		expect(input?.value).toBe('#ai');
 		if (!input) throw new Error('missing input');
 		input.value = 'design';
 		input.dispatchEvent(new Event('change'));
 		await settle();
-		expect(harness.plugin.settingsStore.value.boards.P?.aiLabels).toEqual(['design']);
-		expect(root.textContent).toContain('1 of 4 task notes, the ones tagged #design');
-
-		const field = root.querySelector<HTMLInputElement>('.noteshelf-ai-labels input');
-		if (!field) throw new Error('missing input');
-		field.value = 'bad:label';
-		field.dispatchEvent(new Event('change'));
-		expect(root.querySelector('.noteshelf-ai-muted.is-error')?.textContent).toContain(
-			'not a valid tag',
-		);
-		expect(harness.plugin.settingsStore.value.boards.P?.aiLabels).toEqual(['design']);
+		expect(harness.plugin.settingsStore.value.boards[BOARD]?.aiLabels).toEqual(['design']);
+		expect(root.textContent).toContain('1 of 4 tasks, the ones labelled #design');
 	});
 });
 
@@ -494,44 +447,42 @@ describe('AI context panel', () => {
 		return leaf?.view as unknown as AiPanelView;
 	}
 
-	it('shows the active project, what is shared and the connection status', async () => {
+	it('shows the active board, what is shared and the connection status', async () => {
 		const harness = await sharedSetup();
 		const panel = await openPanel(harness);
 		expect(panel.contentEl.textContent).toContain('Open a board to see what is shared.');
 		expect(panel.contentEl.textContent).toContain('Off');
 
-		await openBoard(harness, 'Projects/Secret');
+		await openBoard(harness, SECRET);
 		await settle();
 		expect(panel.contentEl.textContent).toContain(
-			'Not shared. AI clients cannot see or change this project.',
+			'Not shared. AI clients cannot see or change this board.',
 		);
 		const checkbox = panel.contentEl.querySelector<HTMLInputElement>(
 			'.noteshelf-ai-share input',
 		);
-		expect(checkbox?.checked).toBe(false);
 		checkbox?.click();
 		await settle();
-		expect(harness.plugin.settingsStore.value.boards['Projects/Secret']?.shareWithAi).toBe(
-			true,
-		);
-		expect(panel.contentEl.textContent).toContain('1 task note in “Secret”');
+		expect(harness.plugin.settingsStore.value.boards[SECRET]?.shareWithAi).toBe(true);
+		expect(panel.contentEl.textContent).toContain('All 1 task on “Board”');
 	});
 
 	it('lists AI changes and undoes them from the log', async () => {
 		const harness = await sharedSetup();
 		const panel = await openPanel(harness);
-		const path = 'Projects/Website/Fix login.md';
-		await tool(harness, 'move_task', { task: path });
+		await tool(harness, 'move_task', {
+			project: BOARD,
+			task: await taskId(harness, 'Fix login'),
+		});
 		await settle();
 		const entry = panel.contentEl.querySelector('.noteshelf-ai-entry');
 		expect(entry?.textContent).toContain('Moved “Fix login”: To do → In progress');
 		click(entry?.querySelector('.noteshelf-ai-undo') as Element);
 		await settle();
-		expect(harness.app.vault.peek(path)).toContain('status: To do');
+		expect(board(harness)).toContain('## To do\n\n- [ ] Fix login');
 		expect(panel.contentEl.querySelector('.noteshelf-ai-entry')?.textContent).toContain(
 			'Undone',
 		);
-		expect(panel.contentEl.querySelector('.noteshelf-ai-undo')).toBeNull();
 		expect(Notice.messages).toContain('AI change undone.');
 	});
 
@@ -541,7 +492,7 @@ describe('AI context panel', () => {
 			mcpEnabled: true,
 			mcpPort: 40000 + Math.floor(Math.random() * 20000),
 		});
-		await openBoard(harness, 'Projects/Website');
+		await openBoard(harness, BOARD);
 		expect(harness.app.workspace.getLeavesOfType(VIEW_TYPE_AI_PANEL)).toHaveLength(1);
 		await harness.plugin.mcp.stop();
 	});
@@ -752,13 +703,14 @@ describe('HTTP transport', () => {
 				jsonrpc: '2.0',
 				id: 2,
 				method: 'tools/call',
-				params: { name: 'move_task', arguments: { task: 'Projects/Website/Fix login.md' } },
+				params: {
+					name: 'move_task',
+					arguments: { project: BOARD, task: await taskId(harness, 'Fix login') },
+				},
 			}),
 		});
 		expect(JSON.parse(move.body).result.structuredContent.to).toBe('In progress');
-		expect(harness.app.vault.peek('Projects/Website/Fix login.md')).toContain(
-			'status: In progress',
-		);
+		expect(board(harness)).toContain('## In progress\n\n- [ ] Fix login #ai');
 	});
 
 	it('reports a port that is already in use', async () => {

@@ -3,9 +3,18 @@ import { isSameOrDescendant, replacePathPrefix } from '../utils/path';
 
 /** What is needed to reverse one AI change exactly. */
 export type UndoRecord =
-	| { kind: 'status'; path: string; previous: string | null; applied: string }
-	| { kind: 'create'; path: string; content: string }
-	| { kind: 'append'; path: string; block: string };
+	| {
+			kind: 'move';
+			/** Path of the board note. */
+			path: string;
+			task: string;
+			from: string;
+			to: string;
+			/** The task that followed it before the move, to put it back in place. */
+			beforeId: string | null;
+	  }
+	| { kind: 'create'; path: string; task: string; notes: string }
+	| { kind: 'note'; path: string; task: string; line: string };
 
 export type ActivityState = 'applied' | 'undone' | 'declined' | 'failed';
 
