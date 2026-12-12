@@ -5,6 +5,12 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.0.2] - 2026-12-12
+
+### Fixed
+
+- The ESLint configuration no longer imports a Node.js module, and the collection card grid no longer uses a CSS property the directory's linter reports as partially supported. No change in behavior or appearance.
+
 ## [1.0.1] - 2026-12-12
 
 ### Fixed
