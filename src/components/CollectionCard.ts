@@ -32,10 +32,11 @@ export class CollectionCard {
 			cls: 'noteshelf-card',
 			attr: { role: 'button', tabindex: '0', 'data-path': path },
 		});
-		const top = this.el.createDiv({ cls: 'noteshelf-card-top' });
-		const icon = top.createDiv({ cls: 'noteshelf-card-icon' });
+		// Laid out with CSS grid: icon and count on top, then the name and footer
+		// in the card layout, or one row in the list and compact layouts.
+		const icon = this.el.createDiv({ cls: 'noteshelf-card-icon' });
 		setIcon(icon, 'folder');
-		this.countEl = top.createDiv({ cls: 'noteshelf-card-count' });
+		this.countEl = this.el.createDiv({ cls: 'noteshelf-card-count' });
 		this.countValueEl = this.countEl.createSpan();
 		// Read by screen readers only; the visible card shows just the number.
 		this.countLabelEl = this.countEl.createSpan({ cls: 'noteshelf-sr-only' });

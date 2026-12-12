@@ -1,6 +1,5 @@
 import { Platform } from 'obsidian';
-import type * as NodeHttp from 'node:http';
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { HttpModule, IncomingMessage, Server, ServerResponse } from './nodeHttpTypes';
 
 /** The MCP endpoint path. */
 export const MCP_PATH = '/mcp';
@@ -137,10 +136,10 @@ function readBody(request: IncomingMessage): Promise<string | null> {
  * Loads Node's `http` module through the desktop app's `require`. Mobile has
  * neither, so nothing Node-specific is loaded there.
  */
-function loadHttp(): typeof NodeHttp | null {
+function loadHttp(): HttpModule | null {
 	if (!Platform.isDesktopApp) return null;
 	const host = window as unknown as { require?: (id: string) => unknown };
-	return (host.require?.('node:http') as typeof NodeHttp | undefined) ?? null;
+	return (host.require?.('node:http') as HttpModule | undefined) ?? null;
 }
 
 /**

@@ -1,7 +1,7 @@
 /**
- * Minimal typings for the parts of Node's `http` module used by the
- * desktop-only MCP server. The project does not load @types/node globally,
- * because the plugin also runs on mobile where Node.js does not exist.
+ * Minimal typings for the Node modules the tests use. The project does not
+ * load @types/node globally, because the plugin also runs on mobile where
+ * Node.js does not exist. The plugin itself uses src/mcp/nodeHttpTypes.ts.
  */
 declare module 'node:http' {
 	type Listener = (...args: never[]) => void;

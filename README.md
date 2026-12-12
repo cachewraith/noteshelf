@@ -470,6 +470,11 @@ name and a screenshot.
 - The only network feature is the optional AI access over MCP: a server on
   `127.0.0.1` that is off by default, requires a token, and only exists in the
   desktop app. See [AI access over MCP](#ai-access-over-mcp).
+- To show collections, counts, lists and search results, NoteShelf reads the
+  vault's list of files and folders through Obsidian's API. It does not send
+  that list anywhere.
+- It writes to the clipboard only when you click a **Copy** button for the AI
+  access token or client setup, and never reads from the clipboard.
 - It never edits a note while you browse. Reading previews and building the
   search index use Obsidian's read-only file access.
 - Notes are only renamed, moved, created or deleted when you choose to, using

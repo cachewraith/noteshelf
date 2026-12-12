@@ -24,6 +24,8 @@ Policy checks:
 - [x] No outgoing network requests, telemetry, ads, accounts or payments.
 - [x] The opt-in local MCP server (127.0.0.1 only, off by default, token protected) is disclosed in the README under “AI access over MCP” → “Network use”, as the developer policies require for any network use.
 - [x] No obfuscated code; the source is in `src/`.
+- [x] Release assets carry GitHub build provenance attestations (`actions/attest-build-provenance` in the Release workflow).
+- [x] Vault enumeration (navigation, counts, search) and clipboard writes (Copy buttons for the MCP token and client setup) are explained in the README under “Data and privacy”.
 - [x] No `innerHTML`, `outerHTML` or `insertAdjacentHTML`.
 - [x] No default hotkeys; command ids do not repeat the plugin id.
 - [x] Uses `this.app`, `registerEvent`, `registerDomEvent`; leaves are not detached on unload.
