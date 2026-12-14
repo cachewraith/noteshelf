@@ -5,6 +5,18 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.3.0] - 2026-12-14
+
+### Added
+
+- **New task dialog.** Adding a task opens a full dialog instead of a one-line prompt: a large title, a description, and buttons for stage, done state, labels and attachments. The same dialog is used to edit tasks. **Create more** keeps it open to add several tasks in a row, and Enter in the title or Ctrl/Cmd+Enter anywhere saves.
+- New tasks can have a description, saved as indented lines under the checkbox.
+- **Attachments on tasks.** Paste images with Ctrl/Cmd+V, drop files onto the dialog, or choose them with **Attach**. Nothing is written until the task is saved; files then go to Obsidian's attachment folder and are embedded in the task's description.
+
+### Changed
+
+- Notes in the note list are shown as cards with a border, background and soft shadow at all times, in the style of Apple Notes. The selected note is tinted with the accent color.
+
 ## [1.2.0] - 2026-12-12
 
 ### Changed
