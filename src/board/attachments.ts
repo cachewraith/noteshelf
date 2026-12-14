@@ -54,3 +54,40 @@ export async function saveAttachments(
 	}
 	return embeds;
 }
+
+const WIKI_EMBED = /^!\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]$/;
+const MARKDOWN_EMBED = /^!\[[^\]]*\]\(<?([^)>]+)>?\)$/;
+
+/** The link path of an embed line, for example `a.png` for `![[a.png|200]]`, or null. */
+export function embedTarget(line: string): string | null {
+	const trimmed = line.trim();
+	const wiki = WIKI_EMBED.exec(trimmed);
+	if (wiki) return (wiki[1] ?? '').trim();
+	const markdown = MARKDOWN_EMBED.exec(trimmed);
+	if (!markdown || /^[a-z][a-z0-9+.-]*:/i.test(markdown[1] ?? '')) return null;
+	try {
+		return decodeURI((markdown[1] ?? '').trim());
+	} catch {
+		return (markdown[1] ?? '').trim();
+	}
+}
+
+/**
+ * Splits a task's notes into its text and the lines that are only an embed,
+ * so the dialog can show those as attachments. Joining `text` and `embeds`
+ * with newlines gives the notes back, with the embeds at the end.
+ */
+export function splitEmbeds(notes: string): { text: string; embeds: string[] } {
+	const text: string[] = [];
+	const embeds: string[] = [];
+	for (const line of notes.split('\n')) {
+		if (embedTarget(line) !== null) embeds.push(line.trim());
+		else text.push(line);
+	}
+	return { text: text.join('\n').trim(), embeds };
+}
+
+/** Notes from description text and embed lines. */
+export function joinEmbeds(text: string, embeds: readonly string[]): string {
+	return [text.trim(), ...embeds].filter((part) => part.length > 0).join('\n');
+}

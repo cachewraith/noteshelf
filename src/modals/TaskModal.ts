@@ -1,5 +1,11 @@
-import { Modal, Notice, setIcon, type App } from 'obsidian';
-import { isImage, saveAttachments } from '../board/attachments';
+import { Modal, Notice, setIcon, TFile, type App } from 'obsidian';
+import {
+	embedTarget,
+	isImage,
+	joinEmbeds,
+	saveAttachments,
+	splitEmbeds,
+} from '../board/attachments';
 import { formatLabelList, parseLabelList } from '../board/labels';
 import type { BoardTask } from '../board/markdownBoard';
 import { ConfirmModal } from './ConfirmModal';
@@ -51,6 +57,8 @@ export class TaskModal extends Modal {
 	private doneTouched = false;
 	private notes: string;
 	private pending: Pending[] = [];
+	/** Embed lines already in the notes, shown as attachments instead of text. */
+	private embeds: string[];
 	private createMore = false;
 	private saving = false;
 
@@ -73,7 +81,9 @@ export class TaskModal extends Modal {
 		this.labels = task ? formatLabelList(task.labels) : '';
 		this.stage = task?.column ?? Math.max(0, Math.min(options.initialStage ?? 0, last));
 		this.done = task?.checked ?? this.stage === last;
-		this.notes = task?.notes ?? '';
+		const { text, embeds } = splitEmbeds(task?.notes ?? '');
+		this.notes = text;
+		this.embeds = embeds;
 	}
 
 	private get isNew(): boolean {
@@ -86,9 +96,21 @@ export class TaskModal extends Modal {
 		const { contentEl } = this;
 
 		const body = contentEl.createDiv({ cls: 'noteshelf-task-body' });
+		// Labelled by hidden text rather than aria-label, which Obsidian shows as a hover tooltip.
+		const fieldId = `noteshelf-task-${Math.random().toString(36).slice(2, 8)}`;
+		body.createSpan({
+			cls: 'noteshelf-sr-only',
+			text: 'Task title',
+			attr: { id: `${fieldId}-title` },
+		});
+		body.createSpan({
+			cls: 'noteshelf-sr-only',
+			text: 'Description',
+			attr: { id: `${fieldId}-notes` },
+		});
 		const titleInput = body.createEl('textarea', {
 			cls: 'noteshelf-task-title',
-			attr: { rows: '1', 'aria-label': 'Task title', placeholder: 'Task title' },
+			attr: { rows: '1', 'aria-labelledby': `${fieldId}-title`, placeholder: 'Task title' },
 		});
 		titleInput.value = this.title;
 		titleInput.addEventListener('input', () => {
@@ -108,7 +130,7 @@ export class TaskModal extends Modal {
 			cls: 'noteshelf-task-notes',
 			attr: {
 				rows: '4',
-				'aria-label': 'Description',
+				'aria-labelledby': `${fieldId}-notes`,
 				placeholder: 'Add description… Paste or drop images to attach them.',
 			},
 		});
@@ -119,6 +141,7 @@ export class TaskModal extends Modal {
 		this.notesInput = notesInput;
 
 		this.attachmentsEl = body.createDiv({ cls: 'noteshelf-task-attachments noteshelf-hidden' });
+		this.renderAttachments();
 
 		this.renderProperties(contentEl);
 
@@ -335,27 +358,61 @@ export class TaskModal extends Modal {
 		const el = this.attachmentsEl;
 		if (!el) return;
 		el.empty();
-		el.toggleClass('noteshelf-hidden', this.pending.length === 0);
-		this.pending.forEach((item, index) => {
-			const chip = el.createDiv({ cls: 'noteshelf-task-attachment' });
-			if (item.url) {
-				chip.addClass('is-image');
-				chip.createEl('img', { attr: { src: item.url, alt: item.file.name } });
-			} else {
-				setIcon(chip.createSpan({ cls: 'noteshelf-task-attachment-icon' }), 'file');
-				chip.createSpan({ cls: 'noteshelf-task-attachment-name', text: item.file.name });
-			}
-			const remove = chip.createEl('button', {
-				cls: 'noteshelf-task-attachment-remove',
-				attr: { type: 'button', 'aria-label': `Remove ${item.file.name}` },
+		el.toggleClass('noteshelf-hidden', this.embeds.length + this.pending.length === 0);
+		this.embeds.forEach((embed, index) => {
+			const target = embedTarget(embed) ?? embed;
+			const file = this.app.metadataCache.getFirstLinkpathDest(
+				target,
+				this.options.sourcePath,
+			);
+			const name = file?.name ?? target.split('/').pop() ?? target;
+			const url =
+				file instanceof TFile && isImage({ name: file.name, type: '' })
+					? this.app.vault.getResourcePath(file)
+					: null;
+			const chip = this.renderChip(el, name, url, () => {
+				this.embeds.splice(index, 1);
+				this.renderAttachments();
 			});
-			setIcon(remove, 'x');
-			remove.addEventListener('click', () => {
+			chip.addClass('is-saved');
+			if (!file) chip.addClass('is-missing');
+			chip.setAttr('title', file ? `Open ${name}` : `${name} was not found`);
+			chip.addEventListener('click', (event) => {
+				if (!file || (event.target as Element | null)?.closest('button')) return;
+				void this.app.workspace.openLinkText(target, this.options.sourcePath, 'tab');
+			});
+		});
+		this.pending.forEach((item, index) => {
+			this.renderChip(el, item.file.name, item.url, () => {
 				if (item.url) URL.revokeObjectURL(item.url);
 				this.pending.splice(index, 1);
 				this.renderAttachments();
 			});
 		});
+	}
+
+	/** One attachment: a thumbnail for images, otherwise an icon and the file name. */
+	private renderChip(
+		parent: HTMLElement,
+		name: string,
+		url: string | null,
+		onRemove: () => void,
+	): HTMLElement {
+		const chip = parent.createDiv({ cls: 'noteshelf-task-attachment' });
+		if (url) {
+			chip.addClass('is-image');
+			chip.createEl('img', { attr: { src: url, alt: name } });
+		} else {
+			setIcon(chip.createSpan({ cls: 'noteshelf-task-attachment-icon' }), 'file');
+			chip.createSpan({ cls: 'noteshelf-task-attachment-name', text: name });
+		}
+		const remove = chip.createEl('button', {
+			cls: 'noteshelf-task-attachment-remove',
+			attr: { type: 'button', 'aria-label': `Remove ${name}` },
+		});
+		setIcon(remove, 'x');
+		remove.addEventListener('click', onRemove);
+		return chip;
 	}
 
 	private clearPending(): void {
@@ -394,17 +451,17 @@ export class TaskModal extends Modal {
 					return;
 				}
 				// Written once: a retry after a failed save must not write them again.
-				this.clearPending();
-				const notes = this.notes.replace(/\s+$/, '');
-				this.notes = [notes, ...embeds].filter((part) => part.length > 0).join('\n');
-				if (this.notesInput) this.notesInput.value = this.notes;
+				this.pending.forEach((item) => item.url && URL.revokeObjectURL(item.url));
+				this.pending = [];
+				this.embeds.push(...embeds);
+				this.renderAttachments();
 			}
 			const saved = await this.options.onSave({
 				title,
 				labels: labels.labels,
 				stage: this.stage,
 				done: this.done,
-				notes: this.notes,
+				notes: joinEmbeds(this.notes, this.embeds),
 			});
 			if (!saved) return;
 			if (this.isNew && this.createMore) this.reset(title);
@@ -418,6 +475,8 @@ export class TaskModal extends Modal {
 	private reset(created: string): void {
 		this.title = '';
 		this.notes = '';
+		this.embeds = [];
+		this.renderAttachments();
 		if (this.titleInput) {
 			this.titleInput.value = '';
 			this.titleInput.focus();

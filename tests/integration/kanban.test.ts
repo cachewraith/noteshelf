@@ -376,6 +376,43 @@ describe('editing the board', () => {
 		expect(boardColumns(view)['To do']).toEqual(['Fix login', 'Write docs', 'Design header']);
 	});
 
+	it('shows saved attachments again when a task is reopened', async () => {
+		const { harness, view } = await setupBoard();
+		click(boardColumn(view, 'To do').querySelector('button') as Element);
+		const image = new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' });
+		await submitTask('With image', 'Some text', [image]);
+		await settle();
+		expect(content(harness)).toContain('- [ ] With image\n\tSome text\n\t![[shot.png]]');
+
+		click(boardCard(view, 'With image'));
+		await settle(5);
+		const modal = Modal.latest(TaskModal);
+		const [, notes] = Array.from(modal.contentEl.querySelectorAll('textarea'));
+		// The embed is shown as a thumbnail, not as text in the description.
+		expect(notes?.value).toBe('Some text');
+		const img = modal.contentEl.querySelector<HTMLImageElement>(
+			'.noteshelf-task-attachment img',
+		);
+		expect(img?.getAttribute('src')).toBe('app://local/Projects/Website/shot.png');
+		click(modal.contentEl.querySelector('.noteshelf-task-attachment') as Element);
+		expect(harness.app.workspace.openedLinks).toEqual(['shot.png']);
+
+		// Saving unchanged keeps the embed; removing the thumbnail removes only the embed.
+		await modal.save();
+		await settle();
+		expect(content(harness)).toContain('- [ ] With image\n\tSome text\n\t![[shot.png]]');
+		click(boardCard(view, 'With image'));
+		await settle(5);
+		const again = Modal.latest(TaskModal);
+		click(again.contentEl.querySelector('.noteshelf-task-attachment-remove') as Element);
+		expect(again.contentEl.querySelector('.noteshelf-task-attachment')).toBeNull();
+		await again.save();
+		await settle();
+		expect(content(harness)).toContain('- [ ] With image\n\tSome text\n');
+		expect(content(harness)).not.toContain('![[shot.png]]');
+		expect(harness.app.vault.getFileByPath('Projects/Website/shot.png')).not.toBeNull();
+	});
+
 	it('keeps the new-task dialog open with Create more, and chooses the stage', async () => {
 		const { harness, view } = await setupBoard();
 		click(boardColumn(view, 'To do').querySelector('button') as Element);

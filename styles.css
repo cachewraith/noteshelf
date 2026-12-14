@@ -1853,6 +1853,15 @@ body.is-mobile .noteshelf-card-drill.clickable-icon {
 	object-fit: cover;
 }
 
+.noteshelf-task-attachment.is-saved:not(.is-missing) {
+	cursor: pointer;
+}
+
+.noteshelf-task-attachment.is-missing {
+	border-style: dashed;
+	color: var(--ns-text-faint);
+}
+
 .noteshelf-task-attachment-icon {
 	display: flex;
 	color: var(--ns-text-muted);

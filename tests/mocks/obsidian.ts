@@ -260,6 +260,10 @@ export class Vault extends Events {
 		return file;
 	}
 
+	getResourcePath(file: TFile): string {
+		return `app://local/${file.path}`;
+	}
+
 	/** Binary files are stored by size only; tests check the path and the link. */
 	async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
 		return this.create(path, `<binary ${data.byteLength} bytes>`);
@@ -373,6 +377,20 @@ export interface CachedMetadata {
 
 export class MetadataCache extends Events {
 	private readonly caches = new Map<string, CachedMetadata>();
+
+	constructor(private readonly vault?: Vault) {
+		super();
+	}
+
+	/** Resolves a link by exact path, then by file name anywhere in the vault. */
+	getFirstLinkpathDest(linkpath: string, _sourcePath: string): TFile | null {
+		if (!this.vault) return null;
+		return (
+			this.vault.getFileByPath(linkpath) ??
+			this.vault.getFiles().find((file) => file.name === linkpath) ??
+			null
+		);
+	}
 
 	getFileCache(file: TFile): CachedMetadata | null {
 		return this.caches.get(file.path) ?? null;
@@ -621,6 +639,13 @@ export class Workspace extends Events {
 		this.leaves.push(this.mainLeaf);
 	}
 
+	/** Links opened with openLinkText, for tests. */
+	openedLinks: string[] = [];
+
+	async openLinkText(linktext: string, _sourcePath: string, _newLeaf?: unknown): Promise<void> {
+		this.openedLinks.push(linktext);
+	}
+
 	onLayoutReady(callback: () => void): void {
 		if (this.layoutReady) callback();
 		else this.readyCallbacks.push(callback);
@@ -762,7 +787,7 @@ export class FileManager {
 
 export class App {
 	vault = new Vault();
-	metadataCache = new MetadataCache();
+	metadataCache = new MetadataCache(this.vault);
 	fileManager = new FileManager(this.vault);
 	workspace: Workspace;
 	scope = new Scope();
