@@ -50,8 +50,6 @@
 	--ns-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.05);
 	--ns-card-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.07);
 	--ns-field-bg: rgba(0, 0, 0, 0.05);
-	--ns-note-border: rgba(0, 0, 0, 0.08);
-	--ns-note-border-hover: rgba(0, 0, 0, 0.14);
 	--ns-note-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.03);
 	--ns-focus-ring: 0 0 0 2px var(--ns-accent-strong);
 }
@@ -69,8 +67,6 @@
 	--ns-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
 	--ns-card-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 8px rgba(0, 0, 0, 0.35);
 	--ns-field-bg: rgba(255, 255, 255, 0.07);
-	--ns-note-border: rgba(255, 255, 255, 0.08);
-	--ns-note-border-hover: rgba(255, 255, 255, 0.16);
 	--ns-note-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
@@ -820,7 +816,6 @@ body.is-mobile .noteshelf-collections .noteshelf-section-actions {
 	min-width: 0;
 	margin-bottom: 6px;
 	padding: 9px 12px 10px;
-	border: 1px solid var(--ns-note-border);
 	border-radius: var(--ns-radius-row);
 	background-color: var(--ns-card-bg);
 	box-shadow: var(--ns-note-shadow);
@@ -829,7 +824,6 @@ body.is-mobile .noteshelf-collections .noteshelf-section-actions {
 	user-select: none;
 	transition:
 		background-color var(--ns-duration) var(--ns-ease),
-		border-color var(--ns-duration) var(--ns-ease),
 		box-shadow var(--ns-duration) var(--ns-ease);
 }
 
@@ -838,12 +832,10 @@ body.is-mobile .noteshelf-collections .noteshelf-section-actions {
 }
 
 .noteshelf-note:hover {
-	border-color: var(--ns-note-border-hover);
 	box-shadow: var(--ns-card-shadow-hover);
 }
 
 .noteshelf-note.is-active {
-	border-color: var(--ns-accent-strong);
 	background-color: color-mix(in srgb, var(--ns-card-bg), var(--ns-accent) 14%);
 }
 
