@@ -296,7 +296,7 @@ export class KanbanView extends ItemView {
 
 		const actions = header.createDiv({ cls: 'noteshelf-board-actions' });
 		createIconButton(actions, 'plus', 'New task', () => {
-			if (board.parsed.columns.length > 0) void this.createTask(0);
+			if (board.parsed.columns.length > 0) this.createTask(0);
 			else void this.addStage();
 		});
 		createIconButton(actions, 'columns-3', 'Add stage', () => void this.addStage());
@@ -369,11 +369,8 @@ export class KanbanView extends ItemView {
 			attr: { id: headingId },
 		});
 		header.createSpan({ cls: 'noteshelf-board-column-count', text: String(tasks.length) });
-		createIconButton(
-			header,
-			'plus',
-			`New task in ${source.name}`,
-			() => void this.createTask(index),
+		createIconButton(header, 'plus', `New task in ${source.name}`, () =>
+			this.createTask(index),
 		);
 		createIconButton(header, 'more-horizontal', `${source.name} stage options`, (event) =>
 			this.showStageMenu(event, board, index),
@@ -734,6 +731,8 @@ export class KanbanView extends ItemView {
 		new TaskModal(this.app, {
 			task,
 			stages: board.parsed.columns.map((column) => column.name),
+			boardName: board.name,
+			sourcePath: board.path,
 			onSave: (edit) => this.saveTask(task, edit),
 			onDelete: () => this.deleteTask(task),
 			onOpenInEditor: () => this.openInEditor(task),
@@ -840,28 +839,44 @@ export class KanbanView extends ItemView {
 		if (confirmed) await this.deleteTask(task);
 	}
 
-	private async createTask(column: number): Promise<void> {
-		const stage = this.board?.parsed.columns[column]?.name ?? '';
-		const title = await PromptModal.open(this.app, {
-			title: `New task in ${stage}`,
-			label: 'Task',
-			placeholder: 'What needs doing? Add #labels if you like',
-			submitText: 'Add',
-			validate: (value) => (value.trim().length === 0 ? 'Enter a task.' : null),
+	/** Opens the task dialog to create a task, starting in the given stage. */
+	createTask(column: number): void {
+		const board = this.board;
+		if (!board) return;
+		new TaskModal(this.app, {
+			task: null,
+			stages: board.parsed.columns.map((stage) => stage.name),
+			initialStage: column,
+			boardName: board.name,
+			sourcePath: board.path,
+			// New tasks get the labels the board is filtered by, so they stay visible.
+			onSave: (edit) =>
+				this.addTask({ ...edit, labels: [...edit.labels, ...this.labelFilter] }),
+		}).open();
+	}
+
+	private async addTask(edit: TaskEdit): Promise<boolean> {
+		const stage = this.board?.parsed.columns[edit.stage]?.name ?? '';
+		const seen = new Set<string>();
+		const labels = edit.labels.filter((label) => {
+			const key = label.toLocaleLowerCase();
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
 		});
-		if (title === null) return;
-		// New tasks get the labels the board is filtered by, so they stay visible.
-		const text = textFor(title, this.labelFilter);
+		const text = textFor(edit.title, labels);
 		const added = await this.edit(
-			(content) => addTask(content, column, { text }),
+			(content) =>
+				addTask(content, edit.stage, { text, notes: edit.notes, checked: edit.done }),
 			`Added ${titleOf(text)} to ${stage}.`,
 		);
-		const tasks = this.board?.parsed.columns[column]?.tasks ?? [];
+		const tasks = this.board?.parsed.columns[edit.stage]?.tasks ?? [];
 		const created = [...tasks].reverse().find((task) => task.text === text);
 		if (added && created) {
 			this.focusTask = created.id;
 			this.render();
 		}
+		return added;
 	}
 
 	private async addStage(): Promise<void> {

@@ -1,7 +1,7 @@
-import { Modal, Setting, type App } from 'obsidian';
+import { Modal, Notice, setIcon, type App } from 'obsidian';
+import { isImage, saveAttachments } from '../board/attachments';
 import { formatLabelList, parseLabelList } from '../board/labels';
 import type { BoardTask } from '../board/markdownBoard';
-import { markDestructive } from '../utils/obsidianCompat';
 import { ConfirmModal } from './ConfirmModal';
 
 export interface TaskEdit {
@@ -13,25 +13,53 @@ export interface TaskEdit {
 }
 
 export interface TaskModalOptions {
-	task: BoardTask;
+	/** The task to edit, or null to create a new one. */
+	task: BoardTask | null;
 	stages: readonly string[];
-	/** Saves the edit; resolves to false when it failed, keeping the popup open. */
+	/** Stage of a new task. Ignored when editing. */
+	initialStage?: number;
+	/** Name of the board, shown in the header. */
+	boardName: string;
+	/** Path of the board note; attachments are saved next to it. */
+	sourcePath: string;
+	/** Saves the task; resolves to false when it failed, keeping the popup open. */
 	onSave: (edit: TaskEdit) => Promise<boolean>;
-	onDelete: () => Promise<void>;
-	/** Opens the board note in the editor at the task's line. */
-	onOpenInEditor: () => void;
+	/** Only when editing. */
+	onDelete?: () => Promise<void>;
+	/** Only when editing. Opens the board note in the editor at the task's line. */
+	onOpenInEditor?: () => void;
+}
+
+interface Pending {
+	file: File;
+	url: string | null;
 }
 
 /**
- * Shows one task in a popup: its title, stage, done state, labels and notes,
- * with buttons to save, delete, or open the task in the full editor.
+ * The task dialog, used to create and to edit tasks. Laid out like a modern
+ * issue tracker: a large title, a description, a row of property pills
+ * (stage, done, labels, attach) and a footer with the actions. Images can be
+ * pasted or dropped anywhere in the dialog; files are only written to the
+ * vault when the task is saved.
  */
 export class TaskModal extends Modal {
 	private title: string;
 	private labels: string;
 	private stage: number;
 	private done: boolean;
+	/** True once the user set done by hand, so changing the stage no longer syncs it. */
+	private doneTouched = false;
 	private notes: string;
+	private pending: Pending[] = [];
+	private createMore = false;
+	private saving = false;
+
+	private titleInput: HTMLTextAreaElement | null = null;
+	private notesInput: HTMLTextAreaElement | null = null;
+	private stageSelect: HTMLSelectElement | null = null;
+	private doneButton: HTMLButtonElement | null = null;
+	private attachmentsEl: HTMLElement | null = null;
+	private crumbStageEl: HTMLElement | null = null;
 	private errorEl: HTMLElement | null = null;
 
 	constructor(
@@ -40,102 +68,309 @@ export class TaskModal extends Modal {
 	) {
 		super(app);
 		const { task } = options;
-		this.title = task.title;
-		this.labels = formatLabelList(task.labels);
-		this.stage = task.column;
-		this.done = task.checked;
-		this.notes = task.notes;
+		const last = options.stages.length - 1;
+		this.title = task?.title ?? '';
+		this.labels = task ? formatLabelList(task.labels) : '';
+		this.stage = task?.column ?? Math.max(0, Math.min(options.initialStage ?? 0, last));
+		this.done = task?.checked ?? this.stage === last;
+		this.notes = task?.notes ?? '';
+	}
+
+	private get isNew(): boolean {
+		return this.options.task === null;
 	}
 
 	override onOpen(): void {
 		this.modalEl.addClass('noteshelf-modal', 'noteshelf-task-modal');
-		this.titleEl.setText('Task');
+		this.renderHeader();
 		const { contentEl } = this;
 
-		const titleInput = contentEl.createEl('textarea', {
+		const body = contentEl.createDiv({ cls: 'noteshelf-task-body' });
+		const titleInput = body.createEl('textarea', {
 			cls: 'noteshelf-task-title',
-			attr: { rows: '2', 'aria-label': 'Task', placeholder: 'Task' },
+			attr: { rows: '1', 'aria-label': 'Task title', placeholder: 'Task title' },
 		});
 		titleInput.value = this.title;
 		titleInput.addEventListener('input', () => {
 			this.title = titleInput.value;
 			this.showError(null);
 		});
-		window.setTimeout(() => titleInput.focus(), 0);
-
-		new Setting(contentEl).setName('Stage').addDropdown((dropdown) => {
-			this.options.stages.forEach((stage, index) => dropdown.addOption(String(index), stage));
-			dropdown.setValue(String(this.stage)).onChange((value) => {
-				this.stage = Number(value);
-			});
+		// The title is one line: Enter saves instead of adding a line break.
+		titleInput.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+				event.preventDefault();
+				void this.save();
+			}
 		});
-		new Setting(contentEl).setName('Done').addToggle((toggle) =>
-			toggle.setValue(this.done).onChange((value) => {
-				this.done = value;
-			}),
-		);
-		new Setting(contentEl)
-			.setName('Labels')
-			.setDesc('Separated by commas, for example #bug, #frontend.')
-			.addText((text) =>
-				text
-					.setPlaceholder('#label')
-					.setValue(this.labels)
-					.onChange((value) => {
-						this.labels = value;
-						this.showError(null);
-					}),
-			);
+		this.titleInput = titleInput;
 
-		contentEl.createDiv({ cls: 'noteshelf-task-notes-label', text: 'Notes' });
-		const notesInput = contentEl.createEl('textarea', {
+		const notesInput = body.createEl('textarea', {
 			cls: 'noteshelf-task-notes',
-			attr: { rows: '6', 'aria-label': 'Notes', placeholder: 'Details, links, sub-tasks…' },
+			attr: {
+				rows: '4',
+				'aria-label': 'Description',
+				placeholder: 'Add description… Paste or drop images to attach them.',
+			},
 		});
 		notesInput.value = this.notes;
 		notesInput.addEventListener('input', () => {
 			this.notes = notesInput.value;
 		});
+		this.notesInput = notesInput;
+
+		this.attachmentsEl = body.createDiv({ cls: 'noteshelf-task-attachments noteshelf-hidden' });
+
+		this.renderProperties(contentEl);
 
 		this.errorEl = contentEl.createDiv({
-			cls: 'noteshelf-prompt-error noteshelf-hidden',
+			cls: 'noteshelf-prompt-error noteshelf-task-error noteshelf-hidden',
 			attr: { role: 'alert' },
 		});
 
-		const buttons = new Setting(contentEl).setClass('noteshelf-task-buttons');
-		buttons.addButton((button) => {
-			markDestructive(button.setButtonText('Delete')).onClick(() => void this.delete());
-		});
-		buttons.addButton((button) =>
-			button.setButtonText('Open in editor').onClick(() => {
-				this.close();
-				this.options.onOpenInEditor();
-			}),
-		);
-		buttons.addButton((button) => button.setButtonText('Cancel').onClick(() => this.close()));
-		buttons.addButton((button) =>
-			button
-				.setButtonText('Save')
-				.setCta()
-				.onClick(() => void this.save()),
-		);
+		this.renderFooter(contentEl);
+		this.registerFileEvents();
 
 		// Ctrl/Cmd+Enter saves from any field.
 		this.scope.register(['Mod'], 'Enter', () => {
 			void this.save();
 			return false;
 		});
+		window.setTimeout(() => {
+			titleInput.focus();
+			if (!this.isNew)
+				titleInput.setSelectionRange(titleInput.value.length, titleInput.value.length);
+		}, 0);
 	}
 
 	override onClose(): void {
+		this.clearPending();
 		this.contentEl.empty();
 	}
 
-	/** Saves the popup's values. Exposed for tests and the Mod+Enter shortcut. */
+	private renderHeader(): void {
+		this.titleEl.empty();
+		this.titleEl.addClass('noteshelf-task-crumbs');
+		this.titleEl.createSpan({ cls: 'noteshelf-task-crumb', text: this.options.boardName });
+		this.titleEl.createSpan({ cls: 'noteshelf-task-crumb-sep', text: '›' });
+		this.crumbStageEl = this.titleEl.createSpan({ cls: 'noteshelf-task-crumb' });
+		this.titleEl.createSpan({ cls: 'noteshelf-task-crumb-sep', text: '›' });
+		this.titleEl.createSpan({
+			cls: 'noteshelf-task-crumb is-current',
+			text: this.isNew ? 'New task' : 'Edit task',
+		});
+		this.updateCrumb();
+	}
+
+	private updateCrumb(): void {
+		this.crumbStageEl?.setText(this.options.stages[this.stage] ?? '');
+	}
+
+	private renderProperties(parent: HTMLElement): void {
+		const row = parent.createDiv({ cls: 'noteshelf-task-props' });
+
+		// Stage: a native select dressed as a pill, so it stays keyboard and screen reader friendly.
+		const stagePill = row.createEl('label', { cls: 'noteshelf-task-pill' });
+		setIcon(stagePill.createSpan({ cls: 'noteshelf-task-pill-icon' }), 'columns-3');
+		const select = stagePill.createEl('select', {
+			cls: 'noteshelf-task-pill-select',
+			attr: { 'aria-label': 'Stage' },
+		});
+		this.options.stages.forEach((stage, index) =>
+			select.createEl('option', { text: stage, attr: { value: String(index) } }),
+		);
+		select.value = String(this.stage);
+		select.addEventListener('change', () => this.setStage(Number(select.value)));
+		this.stageSelect = select;
+
+		const done = row.createEl('button', {
+			cls: 'noteshelf-task-pill',
+			attr: { type: 'button', 'aria-label': 'Done' },
+		});
+		done.addEventListener('click', () => {
+			this.doneTouched = true;
+			this.done = !this.done;
+			this.updateDone();
+		});
+		this.doneButton = done;
+		this.updateDone();
+
+		const labelsPill = row.createEl('label', { cls: 'noteshelf-task-pill is-input' });
+		setIcon(labelsPill.createSpan({ cls: 'noteshelf-task-pill-icon' }), 'tag');
+		const labels = labelsPill.createEl('input', {
+			cls: 'noteshelf-task-pill-input',
+			attr: { type: 'text', 'aria-label': 'Labels', placeholder: 'Labels' },
+		});
+		labels.value = this.labels;
+		labels.addEventListener('input', () => {
+			this.labels = labels.value;
+			this.showError(null);
+		});
+
+		const attach = row.createEl('button', {
+			cls: 'noteshelf-task-pill',
+			attr: { type: 'button', 'aria-label': 'Attach files' },
+		});
+		setIcon(attach.createSpan({ cls: 'noteshelf-task-pill-icon' }), 'paperclip');
+		attach.createSpan({ text: 'Attach' });
+		const picker = row.createEl('input', {
+			cls: 'noteshelf-hidden',
+			attr: { type: 'file', multiple: '', tabindex: '-1', 'aria-hidden': 'true' },
+		});
+		attach.addEventListener('click', () => picker.click());
+		picker.addEventListener('change', () => {
+			this.addFiles(Array.from(picker.files ?? []));
+			picker.value = '';
+		});
+	}
+
+	private updateDone(): void {
+		const button = this.doneButton;
+		if (!button) return;
+		button.empty();
+		button.toggleClass('is-on', this.done);
+		button.setAttr('aria-pressed', String(this.done));
+		setIcon(
+			button.createSpan({ cls: 'noteshelf-task-pill-icon' }),
+			this.done ? 'check-circle-2' : 'circle',
+		);
+		button.createSpan({ text: this.done ? 'Done' : 'Not done' });
+	}
+
+	private setStage(stage: number): void {
+		this.stage = stage;
+		if (this.stageSelect) this.stageSelect.value = String(stage);
+		// Moving into or out of the last stage ticks the task, unless done was set by hand.
+		if (!this.doneTouched) {
+			this.done = stage === this.options.stages.length - 1;
+			this.updateDone();
+		}
+		this.updateCrumb();
+	}
+
+	private renderFooter(parent: HTMLElement): void {
+		const footer = parent.createDiv({ cls: 'noteshelf-task-footer' });
+		const left = footer.createDiv({ cls: 'noteshelf-task-footer-left' });
+		if (this.isNew) {
+			const toggle = left.createEl('label', { cls: 'noteshelf-task-create-more' });
+			const box = toggle.createEl('input', { attr: { type: 'checkbox' } });
+			box.addEventListener('change', () => {
+				this.createMore = box.checked;
+			});
+			toggle.createSpan({ text: 'Create more' });
+		} else {
+			const { onDelete, onOpenInEditor } = this.options;
+			if (onDelete) {
+				const remove = left.createEl('button', {
+					cls: 'noteshelf-task-ghost mod-warning',
+					text: 'Delete',
+					attr: { type: 'button' },
+				});
+				remove.addEventListener('click', () => void this.delete());
+			}
+			if (onOpenInEditor) {
+				const open = left.createEl('button', {
+					cls: 'noteshelf-task-ghost',
+					text: 'Open in editor',
+					attr: { type: 'button' },
+				});
+				open.addEventListener('click', () => {
+					this.close();
+					onOpenInEditor();
+				});
+			}
+		}
+
+		const right = footer.createDiv({ cls: 'noteshelf-task-footer-right' });
+		right.createSpan({ cls: 'noteshelf-task-hint', text: 'Ctrl+Enter' });
+		const cancel = right.createEl('button', { text: 'Cancel', attr: { type: 'button' } });
+		cancel.addEventListener('click', () => this.close());
+		const save = right.createEl('button', {
+			cls: 'mod-cta',
+			text: this.isNew ? 'Create task' : 'Save',
+			attr: { type: 'button' },
+		});
+		save.addEventListener('click', () => void this.save());
+	}
+
+	/** Paste and drop anywhere in the dialog attach the files; plain text pastes as usual. */
+	private registerFileEvents(): void {
+		const el = this.modalEl;
+		el.addEventListener('paste', (event: ClipboardEvent) => {
+			const files = Array.from(event.clipboardData?.files ?? []);
+			if (files.length === 0) return;
+			event.preventDefault();
+			this.addFiles(files);
+		});
+		el.addEventListener('dragover', (event: DragEvent) => {
+			if (!event.dataTransfer?.types.includes('Files')) return;
+			event.preventDefault();
+			el.addClass('is-drop-target');
+		});
+		el.addEventListener('dragleave', (event: DragEvent) => {
+			if (event.relatedTarget && el.contains(event.relatedTarget as Node)) return;
+			el.removeClass('is-drop-target');
+		});
+		el.addEventListener('drop', (event: DragEvent) => {
+			el.removeClass('is-drop-target');
+			const files = Array.from(event.dataTransfer?.files ?? []);
+			if (files.length === 0) return;
+			event.preventDefault();
+			this.addFiles(files);
+		});
+	}
+
+	/** Queues files to attach on save. Exposed for tests. */
+	addFiles(files: readonly File[]): void {
+		for (const file of files) {
+			const url =
+				isImage(file) && typeof URL.createObjectURL === 'function'
+					? URL.createObjectURL(file)
+					: null;
+			this.pending.push({ file, url });
+		}
+		this.renderAttachments();
+	}
+
+	private renderAttachments(): void {
+		const el = this.attachmentsEl;
+		if (!el) return;
+		el.empty();
+		el.toggleClass('noteshelf-hidden', this.pending.length === 0);
+		this.pending.forEach((item, index) => {
+			const chip = el.createDiv({ cls: 'noteshelf-task-attachment' });
+			if (item.url) {
+				chip.addClass('is-image');
+				chip.createEl('img', { attr: { src: item.url, alt: item.file.name } });
+			} else {
+				setIcon(chip.createSpan({ cls: 'noteshelf-task-attachment-icon' }), 'file');
+				chip.createSpan({ cls: 'noteshelf-task-attachment-name', text: item.file.name });
+			}
+			const remove = chip.createEl('button', {
+				cls: 'noteshelf-task-attachment-remove',
+				attr: { type: 'button', 'aria-label': `Remove ${item.file.name}` },
+			});
+			setIcon(remove, 'x');
+			remove.addEventListener('click', () => {
+				if (item.url) URL.revokeObjectURL(item.url);
+				this.pending.splice(index, 1);
+				this.renderAttachments();
+			});
+		});
+	}
+
+	private clearPending(): void {
+		for (const item of this.pending) if (item.url) URL.revokeObjectURL(item.url);
+		this.pending = [];
+		this.renderAttachments();
+	}
+
+	/** Saves the dialog's values. Exposed for tests and the Mod+Enter shortcut. */
 	async save(): Promise<void> {
+		if (this.saving) return;
 		const title = this.title.replace(/\s+/g, ' ').trim();
 		if (title.length === 0) {
-			this.showError('Enter a task.');
+			this.showError('Enter a task title.');
+			this.titleInput?.focus();
 			return;
 		}
 		const labels = parseLabelList(this.labels);
@@ -143,26 +378,68 @@ export class TaskModal extends Modal {
 			this.showError(labels.reason);
 			return;
 		}
-		const saved = await this.options.onSave({
-			title,
-			labels: labels.labels,
-			stage: this.stage,
-			done: this.done,
-			notes: this.notes,
-		});
-		if (saved) this.close();
+		this.saving = true;
+		try {
+			if (this.pending.length > 0) {
+				let embeds: string[];
+				try {
+					embeds = await saveAttachments(
+						this.app,
+						this.pending.map((item) => item.file),
+						this.options.sourcePath,
+					);
+				} catch (error) {
+					console.error('NoteShelf: could not save the attachments.', error);
+					this.showError('The attachments could not be saved.');
+					return;
+				}
+				// Written once: a retry after a failed save must not write them again.
+				this.clearPending();
+				const notes = this.notes.replace(/\s+$/, '');
+				this.notes = [notes, ...embeds].filter((part) => part.length > 0).join('\n');
+				if (this.notesInput) this.notesInput.value = this.notes;
+			}
+			const saved = await this.options.onSave({
+				title,
+				labels: labels.labels,
+				stage: this.stage,
+				done: this.done,
+				notes: this.notes,
+			});
+			if (!saved) return;
+			if (this.isNew && this.createMore) this.reset(title);
+			else this.close();
+		} finally {
+			this.saving = false;
+		}
+	}
+
+	/** Clears the fields for the next task, keeping the stage and labels. */
+	private reset(created: string): void {
+		this.title = '';
+		this.notes = '';
+		if (this.titleInput) {
+			this.titleInput.value = '';
+			this.titleInput.focus();
+		}
+		if (this.notesInput) {
+			this.notesInput.value = '';
+		}
+		new Notice(`Created “${created}”.`);
 	}
 
 	private async delete(): Promise<void> {
+		const { task, onDelete } = this.options;
+		if (!task || !onDelete) return;
 		const confirmed = await ConfirmModal.open(this.app, {
 			title: 'Delete this task?',
-			message: `“${this.options.task.title}” and its notes are removed from the board note.`,
+			message: `“${task.title}” and its notes are removed from the board note.`,
 			confirmText: 'Delete',
 			destructive: true,
 		});
 		if (!confirmed) return;
 		this.close();
-		await this.options.onDelete();
+		await onDelete();
 	}
 
 	private showError(message: string | null): void {

@@ -59,6 +59,21 @@ async function submitPrompt(value: string): Promise<void> {
 	modal.contentEl.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
+/** Fills in the new-task dialog and saves it. */
+async function submitTask(title: string, notes = '', files: File[] = []): Promise<TaskModal> {
+	await settle(5);
+	const modal = Modal.latest(TaskModal);
+	const [titleInput, notesInput] = Array.from(modal.contentEl.querySelectorAll('textarea'));
+	if (!titleInput || !notesInput) throw new Error('task fields missing');
+	titleInput.value = title;
+	titleInput.dispatchEvent(new Event('input'));
+	notesInput.value = notes;
+	notesInput.dispatchEvent(new Event('input'));
+	if (files.length > 0) modal.addFiles(files);
+	await modal.save();
+	return modal;
+}
+
 function content(harness: Harness, path = BOARD): string {
 	return harness.app.vault.peek(path) ?? '';
 }
@@ -329,12 +344,58 @@ describe('editing the board', () => {
 	it('adds a task from a column header', async () => {
 		const { harness, view } = await setupBoard();
 		click(boardColumn(view, 'In progress').querySelector('button') as Element);
-		await submitPrompt('Review PR #web');
+		await submitTask('Review PR #web');
 		await settle();
 		expect(boardColumns(view)['In progress']).toEqual(['Build API', 'Review PR']);
 		expect(content(harness)).toContain(
 			'- [ ] Build API #backend\n- [ ] Review PR #web\n\n## Done',
 		);
+	});
+
+	it('adds a task with a description and pasted attachments', async () => {
+		const { harness, view } = await setupBoard();
+		click(boardColumn(view, 'To do').querySelector('button') as Element);
+		const image = new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' });
+		const spec = new File(['spec'], 'spec #1.pdf', { type: 'application/pdf' });
+		const modal = await submitTask('Design header', 'Match the mockup.\nUse the new logo.', [
+			image,
+			spec,
+		]);
+		await settle();
+		expect(Modal.openModals).not.toContain(modal);
+		const files = harness.app.vault.getFiles().map((file) => file.path);
+		const pasted = files.find((path) =>
+			/Projects\/Website\/Pasted image \d{14}\.png$/.test(path),
+		);
+		expect(pasted).toBeDefined();
+		expect(files).toContain('Projects/Website/spec -1.pdf');
+		const name = pasted?.split('/').pop() ?? '';
+		expect(content(harness)).toContain(
+			`- [ ] Design header\n\tMatch the mockup.\n\tUse the new logo.\n\t![[${name}]]\n\t![[spec -1.pdf]]\n`,
+		);
+		expect(boardColumns(view)['To do']).toEqual(['Fix login', 'Write docs', 'Design header']);
+	});
+
+	it('keeps the new-task dialog open with Create more, and chooses the stage', async () => {
+		const { harness, view } = await setupBoard();
+		click(boardColumn(view, 'To do').querySelector('button') as Element);
+		await settle(5);
+		const modal = Modal.latest(TaskModal);
+		const more = modal.contentEl.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		more?.click();
+		const select = modal.contentEl.querySelector('select') as HTMLSelectElement;
+		select.value = '2';
+		select.dispatchEvent(new Event('change'));
+		await submitTask('Ship it');
+		await settle();
+		expect(Modal.openModals).toContain(modal);
+		expect(content(harness)).toContain('- [x] Ship it');
+		const title = modal.contentEl.querySelector('textarea') as HTMLTextAreaElement;
+		expect(title.value).toBe('');
+		await modal.save();
+		expect(modal.contentEl.textContent).toContain('Enter a task title.');
+		modal.close();
+		expect(boardColumns(view).Done).toEqual(['✓ Set up CI', '✓ Ship it']);
 	});
 
 	it('adds, renames, reorders and deletes stages', async () => {
@@ -429,7 +490,7 @@ describe('labels', () => {
 		const { harness, view } = await setupBoard();
 		view.setLabelFilter(['bug']);
 		click(boardColumn(view, 'To do').querySelector('button') as Element);
-		await submitPrompt('Broken link');
+		await submitTask('Broken link');
 		await settle();
 		expect(content(harness)).toContain('- [ ] Broken link #bug');
 		expect(boardColumns(view)['To do']).toEqual(['Fix login', 'Broken link']);

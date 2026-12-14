@@ -50,6 +50,9 @@
 	--ns-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.05);
 	--ns-card-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.07);
 	--ns-field-bg: rgba(0, 0, 0, 0.05);
+	--ns-note-border: rgba(0, 0, 0, 0.08);
+	--ns-note-border-hover: rgba(0, 0, 0, 0.14);
+	--ns-note-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.03);
 	--ns-focus-ring: 0 0 0 2px var(--ns-accent-strong);
 }
 
@@ -66,6 +69,9 @@
 	--ns-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
 	--ns-card-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 8px rgba(0, 0, 0, 0.35);
 	--ns-field-bg: rgba(255, 255, 255, 0.07);
+	--ns-note-border: rgba(255, 255, 255, 0.08);
+	--ns-note-border-hover: rgba(255, 255, 255, 0.16);
+	--ns-note-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
 /* Optional: follow the theme's accent instead of the NoteShelf yellow. */
@@ -812,43 +818,37 @@ body.is-mobile .noteshelf-collections .noteshelf-section-actions {
 	flex-direction: column;
 	gap: 2px;
 	min-width: 0;
-	padding: 8px 10px 9px;
+	margin-bottom: 6px;
+	padding: 9px 12px 10px;
+	border: 1px solid var(--ns-note-border);
 	border-radius: var(--ns-radius-row);
+	background-color: var(--ns-card-bg);
+	box-shadow: var(--ns-note-shadow);
 	cursor: pointer;
 	outline: none;
 	user-select: none;
-	transition: background-color var(--ns-duration) var(--ns-ease);
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		border-color var(--ns-duration) var(--ns-ease),
+		box-shadow var(--ns-duration) var(--ns-ease);
 }
 
-/* Hairline separators between rows, hidden around hovered or active rows. */
-.noteshelf-note + .noteshelf-note::before {
-	position: absolute;
-	top: 0;
-	right: 10px;
-	left: 10px;
-	height: 1px;
-	background-color: var(--ns-separator);
-	content: '';
-	transition: opacity var(--ns-duration) var(--ns-ease);
-}
-
-.noteshelf-note:hover::before,
-.noteshelf-note:hover + .noteshelf-note::before,
-.noteshelf-note.is-active::before,
-.noteshelf-note.is-active + .noteshelf-note::before {
-	opacity: 0;
+.noteshelf-note:last-child {
+	margin-bottom: 0;
 }
 
 .noteshelf-note:hover {
-	background-color: var(--ns-hover);
+	border-color: var(--ns-note-border-hover);
+	box-shadow: var(--ns-card-shadow-hover);
 }
 
 .noteshelf-note.is-active {
-	background-color: var(--ns-accent-soft);
+	border-color: var(--ns-accent-strong);
+	background-color: color-mix(in srgb, var(--ns-card-bg), var(--ns-accent) 14%);
 }
 
 .noteshelf-note:focus-visible {
-	box-shadow: var(--ns-focus-ring);
+	box-shadow: var(--ns-note-shadow), var(--ns-focus-ring);
 }
 
 .noteshelf-note-title-row {
@@ -954,6 +954,7 @@ body.is-mobile .noteshelf-collections .noteshelf-section-actions {
 
 .noteshelf-view.is-compact .noteshelf-note {
 	gap: 1px;
+	margin-bottom: 4px;
 	padding: 5px 10px 6px;
 }
 
@@ -1722,35 +1723,314 @@ body.is-mobile .noteshelf-card-drill.clickable-icon {
 	height: 14px;
 }
 
-/* Task popup ---------------------------------------------------------- */
+/* Task dialog --------------------------------------------------------- */
+/* Laid out like an issue tracker's "new task" dialog: breadcrumb header,
+ * a large borderless title, a description, property pills and a footer. */
 
-.noteshelf-task-modal .noteshelf-task-title {
-	width: 100%;
-	font-size: var(--ns-font-title);
-	font-weight: 600;
-	resize: vertical;
+.noteshelf-task-modal {
+	width: min(640px, calc(100vw - 32px));
+	padding: 0;
+	overflow: hidden;
+	border: 1px solid var(--ns-separator);
+	border-radius: var(--ns-radius-card);
+	box-shadow:
+		0 24px 48px -12px rgba(0, 0, 0, 0.35),
+		0 0 0 0.5px rgba(0, 0, 0, 0.08);
 }
 
-.noteshelf-task-notes-label {
-	margin-top: var(--ns-space-3);
-	margin-bottom: var(--ns-space-1);
-	font-size: var(--ns-font-body);
-	font-weight: 600;
+.noteshelf-task-modal.is-drop-target {
+	outline: 2px dashed var(--ns-accent-strong);
+	outline-offset: -6px;
 }
 
-.noteshelf-task-modal .noteshelf-task-notes {
-	width: 100%;
-	font-family: var(--font-monospace);
+.noteshelf-task-modal .modal-close-button {
+	top: 12px;
+	right: 12px;
+}
+
+.noteshelf-task-modal .modal-title.noteshelf-task-crumbs {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	padding: 14px 48px 0 20px;
+	color: var(--ns-text-muted);
 	font-size: var(--ns-font-meta);
-	resize: vertical;
+	font-weight: 500;
 }
 
-.noteshelf-task-buttons .setting-item-control {
+.noteshelf-task-crumb {
+	overflow: hidden;
+	max-width: 200px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-task-crumb.is-current {
+	color: var(--ns-text);
+}
+
+.noteshelf-task-crumb-sep {
+	color: var(--ns-text-faint);
+}
+
+.noteshelf-task-modal .modal-content {
+	display: flex;
+	flex-direction: column;
+}
+
+.noteshelf-task-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ns-space-1);
+	max-height: 60vh;
+	padding: 10px 20px 4px;
+	overflow-y: auto;
+}
+
+.noteshelf-task-modal textarea.noteshelf-task-title,
+.noteshelf-task-modal textarea.noteshelf-task-notes {
+	width: 100%;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	resize: none;
+}
+
+.noteshelf-task-modal textarea.noteshelf-task-title {
+	field-sizing: content;
+	overflow: hidden;
+	color: var(--ns-text);
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 1.35;
+	letter-spacing: -0.01em;
+}
+
+.noteshelf-task-modal textarea.noteshelf-task-notes {
+	field-sizing: content;
+	min-height: 96px;
+	color: var(--ns-text);
+	font-size: var(--ns-font-body);
+	line-height: 1.55;
+}
+
+.noteshelf-task-modal textarea.noteshelf-task-title:focus,
+.noteshelf-task-modal textarea.noteshelf-task-notes:focus {
+	border: none;
+	box-shadow: none;
+}
+
+.noteshelf-task-modal textarea::placeholder {
+	color: var(--ns-text-faint);
+}
+
+/* Pending attachments: image thumbnails and file chips. */
+.noteshelf-task-attachments {
+	display: flex;
 	flex-wrap: wrap;
-	justify-content: flex-end;
+	gap: var(--ns-space-2);
+	padding: var(--ns-space-1) 0 var(--ns-space-2);
+}
+
+.noteshelf-task-attachment {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 220px;
+	height: 36px;
+	padding: 0 28px 0 10px;
+	border: 1px solid var(--ns-separator);
+	border-radius: var(--ns-radius-row);
+	background-color: var(--ns-field-bg);
+	font-size: var(--ns-font-meta);
+}
+
+.noteshelf-task-attachment.is-image {
+	width: 72px;
+	height: 72px;
+	padding: 0;
+	overflow: hidden;
+}
+
+.noteshelf-task-attachment.is-image img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.noteshelf-task-attachment-icon {
+	display: flex;
+	color: var(--ns-text-muted);
+}
+
+.noteshelf-task-attachment-icon .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.noteshelf-task-attachment-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.noteshelf-task-modal button.noteshelf-task-attachment-remove {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border-radius: var(--ns-radius-pill);
+	background-color: rgba(0, 0, 0, 0.55);
+	box-shadow: none;
+	color: #fff;
+	cursor: pointer;
+}
+
+.noteshelf-task-attachment:not(.is-image) .noteshelf-task-attachment-remove {
+	top: 7px;
+}
+
+.noteshelf-task-attachment-remove .svg-icon {
+	width: 12px;
+	height: 12px;
+}
+
+/* Property pills: stage, done, labels, attach. */
+.noteshelf-task-props {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 20px 14px;
+}
+
+.noteshelf-task-modal .noteshelf-task-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--ns-separator);
+	border-radius: var(--ns-radius-row);
+	background-color: transparent;
+	box-shadow: none;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		background-color var(--ns-duration) var(--ns-ease),
+		color var(--ns-duration) var(--ns-ease);
+}
+
+.noteshelf-task-modal .noteshelf-task-pill:hover,
+.noteshelf-task-modal .noteshelf-task-pill:focus-within {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-task-modal .noteshelf-task-pill.is-on {
+	border-color: color-mix(in srgb, var(--color-green, #08b94e) 45%, transparent);
+	background-color: color-mix(in srgb, var(--color-green, #08b94e) 12%, transparent);
+	color: var(--color-green, #08b94e);
+}
+
+.noteshelf-task-pill-icon {
+	display: flex;
+}
+
+.noteshelf-task-pill-icon .svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.noteshelf-task-modal select.noteshelf-task-pill-select,
+.noteshelf-task-modal input.noteshelf-task-pill-input {
+	height: 26px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: inherit;
+	font-size: inherit;
+	font-weight: inherit;
+}
+
+.noteshelf-task-modal select.noteshelf-task-pill-select {
+	padding-right: 18px;
+	background-position: right 0 center;
+	cursor: pointer;
+}
+
+.noteshelf-task-modal input.noteshelf-task-pill-input {
+	width: 150px;
+}
+
+.noteshelf-task-modal input.noteshelf-task-pill-input:focus {
+	box-shadow: none;
+}
+
+.noteshelf-task-error {
+	min-height: 0;
+	padding: 0 20px 10px;
+}
+
+/* Footer: secondary actions on the left, cancel and save on the right. */
+.noteshelf-task-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ns-space-2);
+	padding: 12px 20px;
+	border-top: 1px solid var(--ns-separator);
+	background-color: var(--background-secondary);
+}
+
+.noteshelf-task-footer-left,
+.noteshelf-task-footer-right {
+	display: flex;
+	align-items: center;
 	gap: var(--ns-space-2);
 }
 
-.noteshelf-task-buttons .setting-item-control > button:first-child {
-	margin-right: auto;
+.noteshelf-task-modal button.noteshelf-task-ghost {
+	background-color: transparent;
+	box-shadow: none;
+	color: var(--ns-text-muted);
+}
+
+.noteshelf-task-modal button.noteshelf-task-ghost:hover {
+	background-color: var(--ns-hover);
+	color: var(--ns-text);
+}
+
+.noteshelf-task-modal button.noteshelf-task-ghost.mod-warning {
+	color: var(--text-error);
+}
+
+.noteshelf-task-create-more {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--ns-text-muted);
+	font-size: var(--ns-font-meta);
+	cursor: pointer;
+}
+
+.noteshelf-task-hint {
+	color: var(--ns-text-faint);
+	font-size: var(--ns-font-caption);
+}
+
+body.is-mobile .noteshelf-task-hint {
+	display: none;
 }

@@ -260,6 +260,11 @@ export class Vault extends Events {
 		return file;
 	}
 
+	/** Binary files are stored by size only; tests check the path and the link. */
+	async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
+		return this.create(path, `<binary ${data.byteLength} bytes>`);
+	}
+
 	async createFolder(path: string): Promise<TFolder> {
 		if (this.items.has(path)) throw new Error('Folder already exists.');
 		const missing: string[] = [];
@@ -706,6 +711,25 @@ export class FileManager {
 
 	getNewFileParent(_sourcePath: string): TFolder {
 		return this.vault.getRoot();
+	}
+
+	/** Like Obsidian's default: next to the note, numbered when the name is taken. */
+	async getAvailablePathForAttachment(filename: string, sourcePath = ''): Promise<string> {
+		const folder = sourcePath.includes('/')
+			? sourcePath.slice(0, sourcePath.lastIndexOf('/'))
+			: '';
+		const dot = filename.lastIndexOf('.');
+		const base = dot > 0 ? filename.slice(0, dot) : filename;
+		const ext = dot > 0 ? filename.slice(dot) : '';
+		for (let i = 0; ; i += 1) {
+			const name = i === 0 ? `${base}${ext}` : `${base} ${i}${ext}`;
+			const path = folder === '' ? name : `${folder}/${name}`;
+			if (!this.vault.getAbstractFileByPath(path)) return path;
+		}
+	}
+
+	generateMarkdownLink(file: TFile, _sourcePath: string): string {
+		return `[[${file.name}]]`;
 	}
 
 	async renameFile(file: TAbstractFile, newPath: string): Promise<void> {
