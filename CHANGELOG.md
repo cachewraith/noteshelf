@@ -5,6 +5,13 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.3.2] - 2026-12-14
+
+### Fixed
+
+- Reopening a task shows its attachments as thumbnails and file tiles again, instead of raw `![[…]]` lines in the description. Click one to open the file; removing one removes the embed but keeps the file.
+- The task dialog no longer shows a "Description" tooltip over the property buttons.
+
 ## [1.3.1] - 2026-12-14
 
 ### Changed
