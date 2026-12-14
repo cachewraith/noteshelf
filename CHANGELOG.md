@@ -5,6 +5,12 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.3.1] - 2026-12-14
+
+### Changed
+
+- Note list cards no longer have a border; they keep their background and soft shadow.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added
