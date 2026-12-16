@@ -5,6 +5,12 @@ All notable changes to NoteShelf are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release tags match these version
 numbers exactly, without a `v` prefix.
 
+## [1.4.0] - 2026-12-16
+
+### Added
+
+- **Other plugins' menu items in NoteShelf.** Right-clicking a collection or a note in NoteShelf now shows the items other plugins add to folder and file menus, as the File Explorer does. With Shard Icons, for example, **Change icon…** and **Reset icon to default** appear on collection cards, and the card shows the chosen icon.
+
 ## [1.3.2] - 2026-12-14
 
 ### Fixed

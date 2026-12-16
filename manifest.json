@@ -1,7 +1,7 @@
 {
 	"id": "noteshelf",
 	"name": "NoteShelf",
-	"version": "1.3.2",
+	"version": "1.4.0",
 	"minAppVersion": "1.13.0",
 	"description": "Browse your folders as collection cards with quick search, pinned notes, and recently edited notes, in a clean sidebar inspired by Apple Notes.",
 	"author": "CacheWraith",
