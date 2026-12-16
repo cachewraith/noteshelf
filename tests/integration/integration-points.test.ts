@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Menu } from '../mocks/obsidian';
-import { $, key, noteRow, openView, settle, setup } from './harness';
+import type { TAbstractFile } from '../mocks/obsidian';
+import { $, card, click, contextMenu, key, noteRow, openView, settle, setup } from './harness';
 
 const vault = { 'Work/Plan.md': 'plan', 'Work/Sub/Deep.md': 'deep', 'Top.md': 'top' };
 
@@ -31,6 +32,49 @@ describe('workspace integration', () => {
 		);
 		harness.app.workspace.trigger('file-menu', menu, harness.app.vault.getRoot(), 'x');
 		expect(menu.titles()).toEqual([]);
+	});
+
+	it("adds other plugins' items to NoteShelf's own folder and note menus", async () => {
+		const harness = await setup(vault);
+		const view = await openView(harness);
+		// Stands in for a plugin such as Shard Icons, which adds "Change icon…" to file menus.
+		const seen: { path: string; source: string }[] = [];
+		harness.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile, source: string) => {
+			seen.push({ path: file.path, source });
+			menu.addItem((item) => item.setTitle('Change icon…'));
+		});
+
+		contextMenu(card(view, 'Work'));
+		expect(Menu.last?.titles()).toEqual([
+			'Open collection',
+			'New board',
+			'New note in collection',
+			'New subfolder',
+			'Rename…',
+			'Move to…',
+			'Change accent color…',
+			'Refresh',
+			'Change icon…',
+			'Delete…',
+		]);
+
+		click(card(view, 'Work'));
+		await settle(20);
+		contextMenu(noteRow(view, 'Work/Plan.md'));
+		expect(Menu.last?.titles()).toEqual([
+			'Open in new tab',
+			'Pin',
+			'Rename…',
+			'Move to…',
+			'Reveal in file explorer',
+			'Change icon…',
+			'Delete…',
+		]);
+
+		expect(seen).toEqual([
+			{ path: 'Work', source: 'noteshelf' },
+			{ path: 'Work/Plan.md', source: 'noteshelf' },
+		]);
 	});
 
 	it('shows the collection of the active note', async () => {

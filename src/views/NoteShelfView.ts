@@ -168,7 +168,7 @@ export class NoteShelfView extends ItemView {
 			},
 			onContextMenu: (event, path) => {
 				const collection = this.ctx.collections.get(path);
-				if (collection) showCollectionMenu(event, collection, this.ctx.actions);
+				if (collection) showCollectionMenu(event, collection, this.ctx.actions, this.app);
 			},
 			onCreate: (parentPath) => void this.ctx.actions.createCollection(parentPath),
 		});
@@ -214,7 +214,13 @@ export class NoteShelfView extends ItemView {
 			loadSnippet: (file, query) => this.ctx.search.getSnippet(file, query),
 			onOpen: (file, event) => void this.openNote(file, event),
 			onContextMenu: (event, file) =>
-				showNoteMenu(event, file, this.ctx.pins.isPinned(file.path), this.ctx.actions),
+				showNoteMenu(
+					event,
+					file,
+					this.ctx.pins.isPinned(file.path),
+					this.ctx.actions,
+					this.app,
+				),
 			onExitTop: () => this.searchBar.focus(false),
 		});
 	}

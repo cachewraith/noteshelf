@@ -5,6 +5,11 @@ export const VIEW_TYPE_KANBAN = 'noteshelf-kanban';
 export const VIEW_TYPE_AI_PANEL = 'noteshelf-ai-context';
 export const BOARD_ICON = 'kanban';
 export const AI_PANEL_ICON = 'bot';
+/**
+ * `source` NoteShelf passes when it fires Obsidian's `file-menu` event for its own menus, so
+ * other plugins can add their items there and NoteShelf can skip adding its own twice.
+ */
+export const NOTESHELF_MENU_SOURCE = 'noteshelf';
 
 /** Delay before persisting settings after a change. */
 export const SETTINGS_SAVE_DELAY_MS = 600;

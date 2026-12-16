@@ -35,6 +35,7 @@ Record the Obsidian version, operating system and theme you tested with.
 - [ ] Previews skip frontmatter and a heading that repeats the title; empty notes show "No additional text".
 - [ ] The paperclip appears for notes that embed attachments.
 - [ ] Pin and unpin from the context menu; pinned notes appear first and in Pinned.
+- [ ] With Shard Icons enabled, a collection's context menu shows **Change icon…**; picking an icon shows it on the card, and the menu has no duplicate **Show in NoteShelf** or **New board** items.
 - [ ] Renaming or moving a pinned note keeps the pin.
 - [ ] Editing a note moves it to the top of Recently edited within a second.
 - [ ] Reveal in file explorer selects the note in the Files pane.

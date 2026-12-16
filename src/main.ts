@@ -13,6 +13,7 @@ import { AiTaskService } from './ai/AiTaskService';
 import {
 	BOARD_ICON,
 	NOTESHELF_ICON,
+	NOTESHELF_MENU_SOURCE,
 	VAULT_REFRESH_DELAY_MS,
 	VIEW_TYPE_AI_PANEL,
 	VIEW_TYPE_KANBAN,
@@ -529,7 +530,9 @@ export default class NoteShelfPlugin extends Plugin implements NoteShelfContext 
 			}),
 		);
 		this.registerEvent(
-			workspace.on('file-menu', (menu, file) => {
+			workspace.on('file-menu', (menu, file, source) => {
+				// NoteShelf's own menus already have these, and fire this event only for other plugins.
+				if (source === NOTESHELF_MENU_SOURCE) return;
 				if (file instanceof TFile && this.boards.isBoardFile(file)) {
 					menu.addItem((item) =>
 						item

@@ -1,4 +1,5 @@
-import { Menu, type TFile } from 'obsidian';
+import { Menu, TFile, TFolder, type App, type TAbstractFile } from 'obsidian';
+import { NOTESHELF_MENU_SOURCE } from '../constants';
 import type { NoteShelfActions } from '../controllers/NoteShelfActions';
 import type { SettingsStore } from '../state/SettingsState';
 import type { Collection } from '../types/Collection';
@@ -24,10 +25,21 @@ export function showMenu(menu: Menu, event: MouseEvent | KeyboardEvent): void {
 	menu.showAtPosition({ x: rect ? rect.left + 12 : 0, y: rect ? rect.bottom : 0 });
 }
 
+/**
+ * Lets other plugins add their items, the way the file explorer does: Obsidian's `file-menu`
+ * event, fired for NoteShelf's own menu. Shard Icons' "Change icon…" arrives this way, and so
+ * does anything else a plugin adds to folder and note menus.
+ */
+export function addPluginItems(menu: Menu, app: App, file: TAbstractFile | null): void {
+	if (!(file instanceof TFolder || file instanceof TFile)) return;
+	app.workspace.trigger('file-menu', menu, file, NOTESHELF_MENU_SOURCE);
+}
+
 export function showCollectionMenu(
 	event: MouseEvent | KeyboardEvent,
 	collection: Collection,
 	actions: NoteShelfActions,
+	app: App,
 ): void {
 	const { path } = collection;
 	const menu = new Menu();
@@ -80,6 +92,7 @@ export function showCollectionMenu(
 			.setIcon('refresh-cw')
 			.onClick(() => actions.refreshCollection(path)),
 	);
+	addPluginItems(menu, app, app.vault.getAbstractFileByPath(path));
 	menu.addSeparator();
 	menu.addItem((item) =>
 		item
@@ -96,6 +109,7 @@ export function showNoteMenu(
 	file: TFile,
 	pinned: boolean,
 	actions: NoteShelfActions,
+	app: App,
 ): void {
 	const menu = new Menu();
 	menu.addItem((item) =>
@@ -129,6 +143,7 @@ export function showNoteMenu(
 			.setIcon('folder-search')
 			.onClick(() => void actions.revealNote(file)),
 	);
+	addPluginItems(menu, app, file);
 	menu.addSeparator();
 	menu.addItem((item) =>
 		item

@@ -25,7 +25,8 @@ boards.
 - **Pinning.** Pinned notes stay at the top of their collection and in the
   Pinned list. Pins follow notes when you rename or move them.
 - **Folder and note actions.** Create, rename, move and delete from right-click
-  menus. Give each collection its own accent color.
+  menus. Give each collection its own accent color. Items other plugins add to
+  folder and file menus, such as Shard Icons' **Change icon…**, appear there too.
 - **Keyboard friendly.** Move through cards, lists and search results with the
   arrow keys.
 - **Boards.** One Markdown note becomes a Kanban board: its `##` headings are
